@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code 向けに、使い勝手の良くなったスキルを集めたマーケットプレイスです。",
-    "version": "0.4.1"
+    "version": "0.5.0"
   },
   "plugins": [
     {
@@ -47,6 +47,20 @@
         "subagent",
         "subsession",
         "workflow"
+      ]
+    },
+    {
+      "name": "code-review-pr",
+      "source": "./plugins/code-review-pr",
+      "description": "Claude Code の公式 code-review の結果を、インラインコメント付きの GitHub レビューとして PR に置くスキルです。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできます。",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "code-review",
+        "pull-request",
+        "github",
+        "inline-comment",
+        "pending-review"
       ]
     }
   ]

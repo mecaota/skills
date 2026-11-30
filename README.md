@@ -8,6 +8,7 @@
 | retrospective | 作業後に、モデル・effort とサブエージェントの使い方、コードの変更や PR があればコードレビューが適切だったかを振り返り、教訓をログに記録する。ログをもとに CLAUDE.md への追加と、繰り返される依頼のスキル化を提案する |
 | japanese-review | 日本語で書いた文書を、Antigravity(gemini MCP)→ gemini-api → セルフレビューの順で校正する |
 | orchestrator | メインセッションを自分では作業しない指揮塔(管理職)にして、サブセッションとサブエージェントに下請けに出す。どこまで任せるかをオプションで指定できる |
+| code-review-pr | 公式プラグイン code-review(`code-review:code-review`)の結果を、インラインコメント付きの GitHub レビューとして PR に置く。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできる |
 
 ## インストール
 
@@ -18,6 +19,7 @@ Claude Code で次を実行します。
 /plugin install retrospective@mecaota-skills
 /plugin install japanese-review@mecaota-skills
 /plugin install orchestrator@mecaota-skills
+/plugin install code-review-pr@mecaota-skills
 ```
 
 ## retrospective の使い方
@@ -84,6 +86,39 @@ PRの Description、リリースノート、メモなど、日本語の文書を
 - 公開・送信・削除・本番反映・commit・push・PR作成は、ユーザーの承認を取ってから任せます。PR のマージは担当に任せず、ユーザーの承認を得てからメインが行います。
 
 サブセッションの機能(`start_session` など)は、Claude デスクトップアプリなどのセッション管理ツールがある環境で使えます。ない環境では、サブエージェントだけで進めます。
+
+## code-review-pr の使い方
+
+公式プラグイン code-review のコマンド `code-review:code-review` の結果を、インラインコメント付きの GitHub レビューとして PR に置きます。次のように話しかけると起動します。
+
+- 「code-review の結果を PR にインラインで置いて」
+- 「公式の code-review で PR をレビューして下書きにして」
+- 「code-review して approve まで判定して送って」
+
+事前に code-review プラグインを導入しておいてください。導入されていないときは、代わりのレビューはせずに止まります。
+
+```
+/plugin install code-review@claude-plugins-official
+```
+
+オプションは次の1つです。引数(`submit=verdict`)でも、自然言語でも指定できます。
+
+| オプション | 既定 | 内容 |
+|---|---|---|
+| submit | `draft` | `draft`: Pending(下書き)で置き、送信しない。送信は GitHub UI で行う<br>`comment`: 確認のうえ COMMENT として送信する<br>`verdict`: 確認のうえ判定して送信する。指摘が0件なら APPROVE、1件以上なら REQUEST_CHANGES。差分外に回した指摘も件数に含める |
+
+動作は次のとおりです。
+
+- どのモードでも、まず Pending レビューを作ります。送信系(`comment` / `verdict`)は、その回の実行で明示したときだけ有効です。送信の直前には、種別・指摘件数・Files changed の URL を示して、ユーザーに確認します。
+- 差分に含まれない行の指摘と、code-review が行を特定できなかった指摘は、捨てずに本文の「差分外の指摘」に載せます。
+- 自分の Pending レビューが同じ PR にあるときは、既存のコメント件数を示し、置き換えるか中断するかを確認します。置き換える前に、既存の Pending の内容をローカルにバックアップします。
+- Pending を作る前に、code-review が見たコミットが PR の現在の最新コミットと同じかを確かめます。違えば、何も投稿せずに中断します。
+- 送信の直前に、レビューの対象コミットが古くないかも確かめます。古いときは、APPROVE だけ拒否します。COMMENT と REQUEST_CHANGES は、警告を出して続けます。なお、APPROVE は、インラインコメントや差分外の指摘が1件でもあると、コミットの新旧にかかわらず送れません。
+- PR が closed・draft・レビュー不要・コメント済みで code-review が早期終了したときは、何も投稿せず、理由を報告します。
+- 自分が作成した PR では、GitHub の制約で APPROVE を送れません(REQUEST_CHANGES も拒否される前提で扱います)。`verdict` のときは、COMMENT として送るか、Pending のまま止めるかを、ユーザーが選びます。
+- 送信済みのレビューは、API でも UI でも削除できません。
+
+`verdict` の判定には限界があります。code-review はバグと CLAUDE.md 違反だけを高精度で拾う設計で、設計の妥当性やテストの十分さは見ません。指摘が0件でも、それらまで保証したことにはなりません。
 
 ## 学習ログについて
 
