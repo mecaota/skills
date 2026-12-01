@@ -5,7 +5,7 @@
 
 | スキル | 概要 |
 |---|---|
-| retrospective | 作業後に、モデル・effort とサブエージェントの使い方、コードの変更や PR があればコードレビューが適切だったかを振り返り、教訓をログに記録する。ログをもとに CLAUDE.md への追加と、繰り返される依頼のスキル化を提案する |
+| retrospective | 作業後に、モデル・effort とサブエージェントの使い方、コードの変更や PR があればコードレビューが適切だったかを振り返り、教訓をログに記録する。ログをもとに、CLAUDE.md に入れるべき教訓を claude-md-management プラグインに渡して反映を任せ、繰り返される依頼のスキル化を提案する |
 | japanese-review | 日本語で書いた文書を、Antigravity(gemini MCP)→ gemini-api → セルフレビューの順で校正する |
 | orchestrator | メインセッションを自分では作業しない指揮塔(管理職)にして、サブセッションとサブエージェントに下請けに出す。どこまで任せるかをオプションで指定できる |
 | code-review-pr | 公式プラグイン code-review(`code-review:code-review`)の結果を、インラインコメント付きの GitHub レビューとして PR に置く。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできる |
@@ -21,6 +21,15 @@ Claude Code で次を実行します。
 /plugin install orchestrator@mecaota-skills
 /plugin install code-review-pr@mecaota-skills
 ```
+
+retrospective は、Anthropic 公式マーケットプレイス(claude-plugins-official)の claude-md-management プラグインに依存します。先に claude-plugins-official をマーケットプレイスとして追加しておいてください(必要なら claude-md-management も入れます)。依存が入らないと、retrospective 自体が読み込まれません。
+
+```
+/plugin marketplace add anthropics/claude-plugins-official
+/plugin install claude-md-management@claude-plugins-official
+```
+
+以前の版の retrospective から更新する場合、依存を自動で入れない古い Claude Code では、更新の前に claude-md-management を入れておいてください。
 
 ## retrospective の使い方
 
@@ -46,7 +55,7 @@ Claude Code で次を実行します。
 - 振り返りが途中で失敗したときや、ログへの記録に失敗したときは、アーカイブしません。
 - `archived_only` と組み合わせた場合、対象はすでにアーカイブ済なので何もしません。
 - 作業中のセッションと、未コミットの変更があるセッションはアーカイブしません。アーカイブすると worktree も片付けられるためです。
-- 現在のセッションは、報告を出し終えてから最後にアーカイブします。アーカイブすると会話はそこで終わります。設定の変更や、CLAUDE.md への追加・スキル化の問い合わせなど、承認を待っている提案があるときは、現在のセッションはアーカイブしません。
+- 現在のセッションは、報告を出し終えてから最後にアーカイブします。アーカイブすると会話はそこで終わります。設定の変更や、スキル化の問い合わせ、claude-md-management による CLAUDE.md への反映など、承認を待っている提案があるときは、現在のセッションはアーカイブしません。
 
 ## japanese-review の使い方
 
@@ -123,7 +132,8 @@ PRの Description、リリースノート、メモなど、日本語の文書を
 ## 学習ログについて
 
 - 振り返りで得た教訓は、あなたのマシン上の `~/.claude/retrospective/log.md` にだけ書き込みます。外部へは送信しません。
-- `~/.claude/CLAUDE.md` やエージェント定義の編集と、新しいスキルの作成は、内容を示したうえで、あなたが承認した場合にだけ行います。
+- エージェント定義の編集と、新しいスキルの作成は、内容を示したうえで、あなたが承認した場合にだけ行います。
+- CLAUDE.md は retrospective からは直接編集しません。CLAUDE.md に入れるべき教訓は claude-md-management の `/revise-claude-md` に渡し、文案の提示・承認・書き込みはそちらに任せます。
 
 ## ライセンス
 
