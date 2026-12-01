@@ -21,10 +21,12 @@ version: 1
 Antigravity と gemini-api(APIキー)はレートリミットの枠が別なので、片方が使えなくてももう片方を試す。gemini-api は応答が遅いことが多いため、Antigravity を優先する。
 
 1. **Antigravity**: `gemini` MCP の `ask` ツール(Antigravity CLI `agy` 経由)を使う。
-   - `model` には `gemini-3.8-flash-high` を指定する。既定モデルは使えないことがある。
+   - `model` には `gemini-4-hydrogen-high` を指定する。既定モデルは使えないことがある。
+   - モデルの指定が無効だというエラー(`not recognized` など)になったら、`list_models`(`mcp__gemini__list_models`)で一覧を取り、ID が `-high` で終わるモデルのうち版番号が最大のものを指定し直す。`-high` が1つもなければ、版番号が最大の `-medium` を使う。指定し直すのは1回までとし、それでも失敗したら gemini-api へ進む。レートリミット・混雑・認証のエラーでは一覧を取らず、そのまま gemini-api へ進む。
    - レビュー対象の本文はプロンプトに直接貼る。ファイルを読ませようとすると、ヘッドレスのためコマンド実行が拒否されて回答が得られない。プロンプトには「ファイルの読み込みやコマンド実行はしない」と明記する。
 2. **gemini-api**: Antigravity がレートリミット・混雑・認証エラー・接続エラー・極端な遅延で使えないときに使う。
    - Bash で `gemini-api generate "<プロンプト>" --stream=false --output-format json -m gemini-3.8-flash` を実行する。
+   - モデルが見つからないエラー(404 など)になったら、`gemini-api models list` で一覧を取る。`gemini-<版>-flash`(`-lite`・`-tts`・`-image` などの接尾辞が付かないもの)のうち、版番号が最大のものを、`models/` の接頭辞を外して `-m` に指定し直す。該当がなければ `gemini-flash-latest` を使う。指定し直すのは1回までとし、それでも失敗したらセルフレビューへ進む。
    - 出力 JSON の `steps` のうち `type` が `model_output` のものの `content[].text` を本文として読む(`--jq` で絞ってもよい)。
    - レビュー対象の本文はプロンプトに直接貼る。
    - サンドボックス内では TLS 証明書の検証に失敗する(`x509: OSStatus -26276`)ため、最初からサンドボックス外(`dangerouslyDisableSandbox: true`)で実行する。サンドボックスの内外で `$TMPDIR` が異なるので、一時ファイルを渡すときは絶対パスを使う。
