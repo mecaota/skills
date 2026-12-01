@@ -142,8 +142,13 @@ def parse_diff(text):
     old_path = None
     hid = 0
     rem_old = rem_new = old_ln = new_ln = 0
-    for raw in text.split("\n"):
+    rows = text.split("\n")
+    if rows[-1] == "":  # 末尾の改行が作る空要素を除く
+        rows.pop()
+    for raw in rows:
         line = raw[:-1] if raw.endswith("\r") else raw
+        if line.startswith("diff --git ") or HUNK_RE.match(line):  # 行数が合わない hunk を閉じる
+            rem_old = rem_new = 0
         if rem_old > 0 or rem_new > 0:
             if line.startswith("\\"):
                 continue
@@ -164,7 +169,7 @@ def parse_diff(text):
                 rem_new -= 1
                 rem_old -= 1
             continue
-        if line.startswith("diff --git"):
+        if line.startswith("diff --git "):
             cur = None
             old_path = None
         elif line.startswith("--- "):
@@ -387,6 +392,10 @@ def _create(a, st):
             path = os.path.join(backup_dir, "pending-backup-%d-%d.json" % (a.pr, r["id"]))
             try:
                 review = gh_json("api", "%s/reviews/%d" % (base, r["id"]))
+                if not isinstance(review, dict):  # レビューでないものは保存しない
+                    raise ValueError("取得したレビューが id=%r のものではありません(取得: %s)" % (r["id"], type(review).__name__))
+                if review.get("id") != r["id"]:  # 別のレビューを保存しない
+                    raise ValueError("取得したレビューが id=%r のものではありません(取得: id=%r)" % (r["id"], review.get("id")))
                 write_backup(path, {"review": review, "comments": pending_comments[r["id"]]})
             except Exception as e:
                 raise RuntimeError("既存 Pending のバックアップに失敗したため、削除していません: %s" % e)

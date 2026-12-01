@@ -55,6 +55,16 @@ class ParseDiffTest(unittest.TestCase):
         self.assertIsNone(pr._hunk_of(files, "src/a.py", 99, "RIGHT"))
         self.assertIsNone(pr._hunk_of(files, "src/none.py", 1, "RIGHT"))
 
+    def test_hunkの行数が実際より多くても次のファイルの行は次のパスに記録される(self):
+        d = ("diff --git a/f1 b/f1\n--- a/f1\n+++ b/f1\n@@ -1,10 +1,10 @@\n a\n-b\n+c\n"
+             "diff --git a/f2 b/f2\n--- a/f2\n+++ b/f2\n@@ -1,1 +1,1 @@\n-x\n+y\n")
+        f = pr.parse_diff(d)
+        self.assertEqual(sorted(f), ["f1", "f2"])
+        self.assertEqual(lines(f, "f1", "RIGHT"), {1, 2})
+        self.assertEqual(lines(f, "f1", "LEFT"), {1, 2})
+        self.assertEqual(lines(f, "f2", "RIGHT"), {1})
+        self.assertEqual(lines(f, "f2", "LEFT"), {1})
+
     def test_文脈行が空行のdiffでも行番号がずれない(self):
         d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n"
         f = pr.parse_diff(d)
@@ -109,6 +119,40 @@ class ParseDiffTest(unittest.TestCase):
         self.assertEqual(list(f), ["f.py"])
         self.assertEqual(lines(f, "f.py", "RIGHT"), {1, 2})
         self.assertEqual(lines(f, "f.py", "LEFT"), {1, 2})
+
+    def test_hunk内の_diff_gitで始まる行をファイルの区切りと取り違えない(self):
+        d = ("diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1,3 +1,3 @@\n"
+             " diff --git a/x b/x\n-diff --git a/y b/y\n+diff --git a/z b/z\n diff --git q\n")
+        f = pr.parse_diff(d)
+        self.assertEqual(list(f), ["f.py"])
+        self.assertEqual(lines(f, "f.py", "RIGHT"), {1, 2, 3})
+        self.assertEqual(lines(f, "f.py", "LEFT"), {1, 2, 3})
+
+    def test_同じファイルで次のhunkヘッダが来たら行数が多すぎる前のhunkを閉じる(self):
+        d = ("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,5 +1,5 @@\n a\n-b\n+c\n"
+             "@@ -10,1 +10,1 @@\n-x\n+y\n")
+        f = pr.parse_diff(d)
+        self.assertEqual(lines(f, "f", "RIGHT"), {1, 2, 10})
+        self.assertEqual(lines(f, "f", "LEFT"), {1, 2, 10})
+
+    def test_差分末尾の行数が多すぎるhunkでも末尾の空文字列を文脈行に数えない(self):
+        d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n a\n-b\n+c\n"
+        f = pr.parse_diff(d)
+        self.assertEqual(lines(f, "f", "RIGHT"), {1, 2})
+        self.assertEqual(lines(f, "f", "LEFT"), {1, 2})
+
+    def test_末尾に改行がない差分でも最後の行を数える(self):
+        d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\n-b\n+c"
+        f = pr.parse_diff(d)
+        self.assertEqual(lines(f, "f", "RIGHT"), {1, 2})
+        self.assertEqual(lines(f, "f", "LEFT"), {1, 2})
+
+    def test_次のファイルの区切りで前のファイルを閉じる(self):
+        d = ("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n"
+             "diff --git a/g b/g\n@@ -5 +5 @@\n-x\n+y\n")
+        f = pr.parse_diff(d)
+        self.assertEqual(lines(f, "f", "RIGHT"), {1})
+        self.assertEqual(lines(f, "f", "LEFT"), {1})
 
     def test_フォームフィードを含む行で行番号がずれない(self):
         d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n a\x0cb\n c\n"
@@ -307,6 +351,7 @@ class FakeGH:
                             "commit_id": head}}
         self.comments = {5: [{"id": 1}, {"id": 2}]}
         self.new_comments = None
+        self.review_get = {}  # id -> 単体取得(GET /reviews/<id>)で返す内容。一覧には影響しない
 
     def _path(self, args):
         p = next((a for a in args if a.startswith("repos/")), None)
@@ -348,7 +393,7 @@ class FakeGH:
             if path.endswith("/reviews/%d/comments" % rid):
                 return [self.comments[rid]] if slurp else self.comments[rid]
             if path.endswith("/reviews/%d" % rid):
-                return self.reviews[rid]
+                return self.review_get.get(rid, self.reviews[rid])
         raise AssertionError("unexpected path %s" % path)
 
     def methods(self):
@@ -512,6 +557,33 @@ class FlowTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.run_with(fake, pr.cmd_create, self.create_args(replace_pending=True, expect_pending_ids=[5]))
         self.assertNotIn("DELETE", fake.methods())
+
+    def test_バックアップ用に取得したレビューのidが違えばdeleteもpostもしない(self):
+        fake = FakeGH(pending=[5])
+        fake.review_get[5] = dict(fake.reviews[5], id=6)
+        with self.assertRaises(RuntimeError) as cm:
+            self.run_with(fake, pr.cmd_create, self.create_args(replace_pending=True, expect_pending_ids=[5]))
+        self.assertIn("バックアップに失敗したため、削除していません", str(cm.exception))
+        self.assertIn("id=5", str(cm.exception))
+        self.assertIn("id=6", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "pending-backup-1-5.json")))
+        self.assertNotIn("DELETE", fake.methods())
+        self.assertNotIn("POST", fake.methods())
+
+    def test_バックアップ用に取得したレビューがdictでなければdeleteもpostもしない(self):
+        for got in ([{"id": 5}], None):
+            with self.subTest(got=type(got).__name__):
+                fake = FakeGH(pending=[5])
+                fake.review_get[5] = got
+                with self.assertRaises(RuntimeError) as cm:
+                    self.run_with(fake, pr.cmd_create,
+                                  self.create_args(replace_pending=True, expect_pending_ids=[5]))
+                self.assertIn("バックアップに失敗したため、削除していません", str(cm.exception))
+                self.assertIn("id=5", str(cm.exception))
+                self.assertIn(type(got).__name__, str(cm.exception))
+                self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "pending-backup-1-5.json")))
+                self.assertNotIn("DELETE", fake.methods())
+                self.assertNotIn("POST", fake.methods())
 
     def test_DELETE後にPOSTが失敗したらエラーにバックアップのパスが出る(self):
         fake = FakeGH(pending=[5])
