@@ -147,7 +147,11 @@ def parse_diff(text):
         rows.pop()
     for raw in rows:
         line = raw[:-1] if raw.endswith("\r") else raw
-        if line.startswith("diff --git ") or HUNK_RE.match(line):  # 行数が合わない hunk を閉じる
+        if line.startswith("diff --git "):  # ファイルの区切り。開いている hunk も閉じる
+            cur = old_path = None
+            rem_old = rem_new = 0
+            continue
+        if HUNK_RE.match(line):  # 行数が合わない hunk を、次の hunk ヘッダで閉じる
             rem_old = rem_new = 0
         if rem_old > 0 or rem_new > 0:
             if line.startswith("\\"):
@@ -169,10 +173,7 @@ def parse_diff(text):
                 rem_new -= 1
                 rem_old -= 1
             continue
-        if line.startswith("diff --git "):
-            cur = None
-            old_path = None
-        elif line.startswith("--- "):
+        if line.startswith("--- "):
             old_path = _diff_path(line[4:])
         elif line.startswith("+++ "):
             key = _diff_path(line[4:]) or old_path
