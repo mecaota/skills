@@ -1,14 +1,18 @@
-// 服のメッシュのシェイプキーのうち、素体のメッシュと同名のものが、MA の Blendshape Sync か Shape Changer で
-// 扱われているかを調べる。uloop execute-dynamic-code --code-file で実行する。
+// 服の MA の参照と、シェイプキーの同期漏れを調べる。uloop execute-dynamic-code --code-file で実行する。
 // スクラッチパッドにコピーし、CONFIG だけを書き換えて使う。まず APPLY = false で報告を見てから、true で実行する。
+//
+// 1. 参照の確認: 服の Shape Changer(Object)と Blendshape Sync(ReferenceMesh)の referencePath が、アバターの中に実在するか。
+//    他の素体用の服では、素体のメッシュ名の大文字・小文字が違う(例: Body_Base と Body_base)ことがあり、MA は見つけられない。
+//    大文字・小文字だけ違うものが見つかれば fixable、無ければ broken と報告する。APPLY = true なら fixable を正しいパスに直す。
+// 2. 同期漏れの確認: 服のメッシュのシェイプキーのうち、素体のメッシュと同名のものが、参照の正しい Blendshape Sync か
+//    Shape Changer で扱われているか。扱われていない(missing)ものは、APPLY = true なら Blendshape Sync に足す。
 //
 // - TARGETS: (アバターのルート名, 服の子の名前の接頭辞)。接頭辞が空なら、後から足した子(added override)のうち
 //   ModularAvatarMergeArmature を持つものを服として扱う。
-// - 素体のメッシュ: <project>/.claude/kisekae/avatar.md の「体のメッシュ」を BODY_MESHES に書く(例: { "Body" })。
+// - BODY_MESHES: <project>/.claude/kisekae/avatar.md の「体のメッシュ」を書く(例: { "Body" })。
 //   空なら、アバター直下でオンになっている SkinnedMeshRenderer のうち、服に含まれないものを、シェイプキーの多い順に使う
 //   (顔や髪のメッシュも候補に入る)。報告の missing=[名前<-メッシュ] で、どのメッシュから同期するかを確かめてから APPLY する。
 // - IGNORE_SHAPES に一致するもの(区切り用の名前など)は数えない。
-// - 扱われていない(missing)ものがあり APPLY = true なら、そのメッシュの Blendshape Sync に足す(無ければ付ける)。
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -30,7 +34,7 @@ var scene = EditorSceneManager.GetActiveScene();
 System.Func<Transform, bool> hasMA = t => t.GetComponentsInChildren<Component>(true).Any(c => c != null && c.GetType().Name == "ModularAvatarMergeArmature");
 System.Func<Transform, Transform, string> relPath = null;
 relPath = (root, t) => t.parent == root ? t.name : relPath(root, t.parent) + "/" + t.name;
-int added = 0, missingTotal = 0;
+int added = 0, missingTotal = 0, fixedRefs = 0, fixableRefs = 0, brokenRefs = 0;
 foreach (var tg in TARGETS)
 {
     var av = scene.GetRootGameObjects().FirstOrDefault(g => g.name == tg.avatar);
@@ -50,20 +54,44 @@ foreach (var tg in TARGETS)
             var n = b.sharedMesh.GetBlendShapeName(i);
             if (!IGNORE_SHAPES(n) && !shapeOwner.ContainsKey(n)) shapeOwner[n] = b;
         }
+    var avPaths = av.GetComponentsInChildren<Transform>(true).Where(t => t != av.transform).Select(t => relPath(av.transform, t)).ToList();
     sb.AppendLine("## " + tg.avatar + ": body meshes = " + string.Join(", ", bodies.Select(b => b.name)) + "; outfits = " + outfits.Count);
+
+    // checks one AvatarObjectReference; returns true if it resolves (after fixing when APPLY)
+    System.Func<SerializedProperty, string, bool> checkRef = (refProp, where) =>
+    {
+        var pathProp = refProp.FindPropertyRelative("referencePath");
+        var p = pathProp.stringValue;
+        if (string.IsNullOrEmpty(p) || av.transform.Find(p) != null) return true;
+        var cand = avPaths.FirstOrDefault(x => string.Equals(x, p, System.StringComparison.OrdinalIgnoreCase));
+        if (cand == null) { brokenRefs++; sb.AppendLine("  BROKEN ref '" + p + "' @ " + where); return false; }
+        fixableRefs++;
+        sb.AppendLine("  fixable ref '" + p + "' -> '" + cand + "' @ " + where);
+        if (!APPLY) return false;
+        pathProp.stringValue = cand;
+        var tgt = refProp.FindPropertyRelative("targetObject");
+        if (tgt != null) tgt.objectReferenceValue = av.transform.Find(cand).gameObject;
+        fixedRefs++;
+        return true;
+    };
+
     foreach (var outfit in outfits)
     {
         var changed = new HashSet<string>();
         foreach (var sc in outfit.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarShapeChanger>(true))
         {
             var so = new SerializedObject(sc); var arr = so.FindProperty("m_shapes");
-            for (int i = 0; i < arr.arraySize; i++) changed.Add(arr.GetArrayElementAtIndex(i).FindPropertyRelative("ShapeName").stringValue);
+            for (int i = 0; i < arr.arraySize; i++)
+            {
+                var e = arr.GetArrayElementAtIndex(i);
+                var name = e.FindPropertyRelative("ShapeName").stringValue;
+                if (checkRef(e.FindPropertyRelative("Object"), "ShapeChanger " + outfit.name + "/" + relPath(outfit, sc.transform) + " " + name)) changed.Add(name);
+            }
+            if (APPLY) so.ApplyModifiedProperties();
         }
         foreach (var smr in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (smr.sharedMesh == null) continue;
-            var matches = Enumerable.Range(0, smr.sharedMesh.blendShapeCount).Select(i => smr.sharedMesh.GetBlendShapeName(i)).Where(n => shapeOwner.ContainsKey(n)).ToList();
-            if (matches.Count == 0) continue;
             var sync = smr.GetComponent<nadena.dev.modular_avatar.core.ModularAvatarBlendshapeSync>();
             var synced = new HashSet<string>();
             if (sync != null)
@@ -72,10 +100,14 @@ foreach (var tg in TARGETS)
                 for (int i = 0; i < arr.arraySize; i++)
                 {
                     var e = arr.GetArrayElementAtIndex(i);
+                    var bs = e.FindPropertyRelative("Blendshape").stringValue;
                     var lb = e.FindPropertyRelative("LocalBlendshape").stringValue;
-                    synced.Add(string.IsNullOrEmpty(lb) ? e.FindPropertyRelative("Blendshape").stringValue : lb);
+                    if (checkRef(e.FindPropertyRelative("ReferenceMesh"), "BlendshapeSync " + outfit.name + "/" + smr.name + " " + bs))
+                        synced.Add(string.IsNullOrEmpty(lb) ? bs : lb);
                 }
+                if (APPLY) so.ApplyModifiedProperties();
             }
+            var matches = Enumerable.Range(0, smr.sharedMesh.blendShapeCount).Select(i => smr.sharedMesh.GetBlendShapeName(i)).Where(n => shapeOwner.ContainsKey(n)).ToList();
             var missing = matches.Where(n => !synced.Contains(n) && !changed.Contains(n)).ToList();
             var viaChanger = matches.Where(n => !synced.Contains(n) && changed.Contains(n)).ToList();
             if (missing.Count == 0 && viaChanger.Count == 0) continue;
@@ -103,6 +135,6 @@ foreach (var tg in TARGETS)
         }
     }
 }
-if (APPLY && added > 0) EditorSceneManager.MarkSceneDirty(scene);
-sb.AppendLine("missing: " + missingTotal + ", added bindings: " + added + (APPLY ? "" : " (APPLY=false)"));
+if (APPLY && (added > 0 || fixedRefs > 0)) EditorSceneManager.MarkSceneDirty(scene);
+sb.AppendLine("refs: fixable " + fixableRefs + ", fixed " + fixedRefs + ", broken " + brokenRefs + " | missing: " + missingTotal + ", added bindings: " + added + (APPLY ? "" : " (APPLY=false)"));
 return sb.ToString();

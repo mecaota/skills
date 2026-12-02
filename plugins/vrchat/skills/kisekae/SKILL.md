@@ -1,7 +1,7 @@
 ---
 name: kisekae
 description: BOOTH Library Manager に追加された VRChat 向けの衣装(unitypackage)を、起動中の Unity プロジェクトにインポートし、アバターのヒエラルキーに配置して Modular Avatar で着せるスキル。色違いがあれば全色を配置し、色ごとにスクショを撮ってユーザーに選ばせる。他の素体用の衣装は、素体間のスケール対応表で倍率を掛けて流用する。「服を着せて」「BOOTH の新しい服を入れて」「kisekae」「着せ替えして」などの依頼で使う。
-version: 3
+version: 4
 ---
 
 # 着せ替え (kisekae)
@@ -25,11 +25,11 @@ BOOTH Library Manager に追加された衣装を Unity に取り込み、アバ
 | `scripts/scan_booth.py` | 最近の BOOTH アイテムと、中の unitypackage の prefab 一覧を JSON で出す |
 | `scripts/list_upkg.py` | unitypackage 1つの中身(パス)を一覧する |
 | `scripts/contact_sheet.py` | 色ごとのスクショを、衣装ごとに番号付きの比較画像1枚にまとめる(Pillow が要る) |
-| `references/avatars.md` | 素体の情報(`avatar.md`)の雛形と、各項目の調べ方 |
+| `references/avatars.md` | 素体の知識の記録(`avatar.md`)の雛形と、各項目の調べ方 |
 | `references/scale-tables.md` | 素体間のスケール対応表の雛形 |
-| `unity/snippets/ma_census.cs` | シーンのアバターと、既存の服の MA の使い方を集計する(読むだけ) |
+| `unity/snippets/ma_census.cs` | 素体のメッシュ、ボーン、シェイプキー、既存の服の MA の使い方を集計する(読むだけ。初回の記録に使う) |
 | `unity/snippets/place_outfits.cs` | 服を色違いごとに置いて着せる |
-| `unity/snippets/blendshape_sync_audit.cs` | 素体と同名のシェイプキーの同期漏れを調べ、Blendshape Sync を足す |
+| `unity/snippets/blendshape_sync_audit.cs` | 服の MA の参照のずれと、素体と同名のシェイプキーの同期漏れを調べて直す |
 | `unity/snippets/screenshots.cs` | 色違いを1色ずつ正面から撮る |
 | `unity/KisekaeBridge.cs`、`scripts/bridge.py` | MCP も uloop も無いときの予備の受け口 |
 
@@ -40,19 +40,33 @@ Python は `python -I` で実行する(ダウンロードしたファイルと�
 
 ## 手順
 
-### 0. 素体の情報をそろえる
+### 0. 素体の知識(初回は記録、2回目以降は参照)
 
-`$P/.claude/kisekae/avatar.md` と `$P/.claude/kisekae/scale-tables.md` を読む。
+起動したら、まず `$P/.claude/kisekae/avatar.md` があるかを見る。
 
-`avatar.md` が無い、または項目が足りないときは、`references/avatars.md` の雛形と調べ方に従って作る。
+#### 初回(`avatar.md` が無い)
 
-1. Unity の操作手段を選ぶ(手順 2)。
-2. `ma_census.cs` を実行し、シーンのアバター、素体の prefab、体のメッシュ、既存の服の Shape Changer / Blendshape Sync の使い方を集める。
-3. シーンの運用(服ごとにアバターを複製するか、など)は、シーンのルートの並びと、服入りのアバターの中身から読み取る。
-4. わからない項目と、素体名・共通素体は、ユーザーに確かめる。
-5. 書いた `avatar.md` をユーザーに見せる。
+このプロジェクトで初めての起動として、素体のドメイン知識を調べて記録してから、着せ替えに進む。
+
+1. ユーザーに、初回なので素体の知識を記録してから進めることを一言伝える。
+2. Unity の操作手段を選ぶ(手順 2)。
+3. `ma_census.cs` を実行し、`references/avatars.md` の雛形と調べ方に従って、`$P/.claude/kisekae/avatar.md` を書く。
+   - メッシュ: 体のメッシュ(大文字・小文字まで正確に)、顔、髪、素体付属の部品
+   - ボーン: アーマチュアと Hips の名前、主なボーンのパス、Humanoid 以外のボーン(胸、しっぽ、耳、髪)
+   - 体のメッシュのシェイプキー: 全部をグループごとに。素体で 0 でない値(胸の大きさなど)
+   - 既存の服の MA の流儀: 体を隠すシェイプキー、同期しているシェイプキー、胸の貫通対策、ヒール
+   - シーンの運用: 服ごとにアバターを複製するか、名前の付け方、オフにするもの、ユーザーの呼び方
+4. 素体名、共通素体、判断がつかない項目は、ユーザーに確かめる。
+5. 既存の服に `blendshape_sync_audit.cs` を APPLY = false で実行し、参照のずれや同期漏れがあれば「注意」に書く(直すかはユーザーに聞く)。
+6. 書いた `avatar.md` の要点をユーザーに見せる。
 
 スケール対応表は、他の素体用の衣装を流用するときに要る。無ければ、ユーザーに対応表(素体の配布ページや説明画像など)をもらって、`references/scale-tables.md` の雛形で `$P/.claude/kisekae/scale-tables.md` に書く。推測で倍率を決めない。
+
+#### 2回目以降(`avatar.md` がある)
+
+- `avatar.md` と `scale-tables.md` を読み、そこに書いてある知識で作業する。`ma_census.cs` で調べ直さない。
+- 書いてあることと Unity の実物が食い違ったとき(素体の prefab が無い、体のメッシュの名前が違うなど)だけ、その項目を調べ直して直す。
+- 作業で新しくわかったこと(未導入の前提ツール、参照のずれ、新しい流儀、新しい素体の倍率など)は、最後に追記する。
 
 ### 1. 衣装を探す
 
@@ -133,12 +147,18 @@ python -I $S/scripts/scan_booth.py --days 7 --avatar <素体名> --project $P
 - 胸の大きさなど体型違いの prefab がある場合は、どれにするかユーザーに聞く。
 - **素体のシェイプキーを直接書き換えない。** 服側に MA Shape Changer があればそれに任せる。readme や prefab 内のメモ(「Please set the body shapekey ... to 100」のような名前の空オブジェクト)にある指定も、まず服の Shape Changer に入っていないか確かめる。
 
-#### 素体と同名のシェイプキーの同期(必ず行う)
+#### MA の参照と、素体と同名のシェイプキーの同期(必ず行う)
 
-服を置いたら、`blendshape_sync_audit.cs` で、服の各メッシュのシェイプキーのうち、素体のメッシュと同名のもの(胸の大きさなど)が、Blendshape Sync か Shape Changer で扱われているかを調べる。
+服を置いたら、`blendshape_sync_audit.cs` で次を調べる。
+
+- **参照のずれ**: 服の Shape Changer / Blendshape Sync の参照先が、このアバターに実在するか。他の素体用の服では、体のメッシュ名の大文字・小文字が違う(`Body_Base` と `Body_base`、`body` と `Body` のような)ことがあり、MA は見つけられず、黙って効かない。大文字・小文字だけの違いは `fixable` として報告され、APPLY で直る。`broken` は手で確かめる。
+- **同期漏れ**: 服の各メッシュのシェイプキーのうち、素体のメッシュと同名のもの(胸の大きさなど)が、参照の正しい Blendshape Sync か Shape Changer で扱われているか。
+
+進め方:
 
 - CONFIG の `BODY_MESHES` に、`avatar.md` の「体のメッシュ」を書く。
-- まず `APPLY = false` で報告を見る。`missing=[シェイプキー<-同期元のメッシュ]` の同期元が体のメッシュになっているか確かめてから、`APPLY = true` で Blendshape Sync を足す。もう一度 false で実行して、残りが無いことを確かめる。
+- まず `APPLY = false` で報告を見る。`missing=[シェイプキー<-同期元のメッシュ]` の同期元が体のメッシュになっているか確かめてから、`APPLY = true` で参照を直し、Blendshape Sync を足す。もう一度 false で実行して、残りが無いことを確かめる。
+- 今回置いた服だけを対象にする。もともとあった服で見つかったずれは、直すかユーザーに聞く。
 - Shape Changer が同じ名前の素体シェイプキーを扱っているもの(`coveredByShapeChanger`)には、足さない。
 - 他の素体用の服を流用したときは、同期が抜けていることが多い(素体の胸の大きさなどを変えていると、貫通する)。
 
