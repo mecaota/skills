@@ -9,6 +9,7 @@
 | japanese-review | 日本語で書いた文書を、Antigravity(gemini MCP)→ gemini-api → セルフレビューの順で校正する |
 | orchestrator | メインセッションを自分では作業しない指揮塔(管理職)にして、サブセッションとサブエージェントに下請けに出す。どこまで任せるかをオプションで指定できる |
 | code-review-pr | 公式プラグイン code-review(`code-review:code-review`)の結果を、インラインコメント付きの GitHub レビューとして PR に置く。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできる |
+| vrchat (kisekae) | BOOTH Library Manager に追加された衣装を Unity にインポートし、アバターに配置して Modular Avatar の Setup Outfit で着せる。色違いは全色並べ、色ごとのスクショからユーザーに選ばせる |
 
 ## インストール
 
@@ -20,6 +21,7 @@ Claude Code で次を実行します。
 /plugin install japanese-review@mecaota-skills
 /plugin install orchestrator@mecaota-skills
 /plugin install code-review-pr@mecaota-skills
+/plugin install vrchat@mecaota-skills
 ```
 
 retrospective は、Anthropic 公式マーケットプレイス(claude-plugins-official)の claude-md-management プラグインに依存します。先に claude-plugins-official をマーケットプレイスとして追加しておいてください(必要なら claude-md-management も入れます)。依存が入らないと、retrospective 自体が読み込まれません。
