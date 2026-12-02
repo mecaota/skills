@@ -1,55 +1,76 @@
 ---
 name: kisekae
 description: BOOTH Library Manager に追加された VRChat 向けの衣装(unitypackage)を、起動中の Unity プロジェクトにインポートし、アバターのヒエラルキーに配置して Modular Avatar で着せるスキル。色違いがあれば全色を配置し、色ごとにスクショを撮ってユーザーに選ばせる。他の素体用の衣装は、素体間のスケール対応表で倍率を掛けて流用する。「服を着せて」「BOOTH の新しい服を入れて」「kisekae」「着せ替えして」などの依頼で使う。
-version: 2
+version: 3
 ---
 
 # 着せ替え (kisekae)
 
 BOOTH Library Manager に追加された衣装を Unity に取り込み、アバターに着せる。
 色違いは全部並べて、色ごとのスクショからユーザーに選んでもらう。
+どの素体のプロジェクトでも同じ手順で使う。素体ごとの違いは、プロジェクトの中の `.claude/kisekae/` に書いておき、そこから読む。
 
 ## 引数
 
 | 引数 | 既定 | 内容 |
 |---|---|---|
 | project | 作業ディレクトリ | Unity プロジェクトのパス |
-| avatar | (聞く) | シーン上のアバターのルート名、または素体の prefab |
-| base | avatar から推測 | 素体の名前(例: Plum)。衣装の prefab パスの照合に使う |
+| avatar | `avatar.md` から | 着せる素体。プロジェクトに素体が複数あれば聞く |
 | days | 7 | BOOTH Library Manager の何日前までを「最近」とみなすか |
 
 ## 同梱物
 
-- `scripts/scan_booth.py`: 最近の BOOTH アイテムと、中の unitypackage の prefab 一覧を JSON で出す
-- `scripts/list_upkg.py`: unitypackage 1つの中身(パス)を一覧する
-- `scripts/contact_sheet.py`: 色ごとのスクショを、衣装ごとに番号付きの比較画像1枚にまとめる(Pillow が要る)
-- `references/scale-tables.md`: 素体間のスケール対応表
-- `unity/snippets/screenshots.cs`: 色ごとのスクショを撮る C#(uloop の execute-dynamic-code 用)
-- `unity/snippets/blendshape_sync_audit.cs`: 素体と同名のシェイプキーの同期漏れを調べ、Blendshape Sync を足す C#(同上)
-- `unity/KisekaeBridge.cs` と `scripts/bridge.py`: MCP も uloop も無いときの予備の受け口
+| ファイル | 内容 |
+|---|---|
+| `scripts/scan_booth.py` | 最近の BOOTH アイテムと、中の unitypackage の prefab 一覧を JSON で出す |
+| `scripts/list_upkg.py` | unitypackage 1つの中身(パス)を一覧する |
+| `scripts/contact_sheet.py` | 色ごとのスクショを、衣装ごとに番号付きの比較画像1枚にまとめる(Pillow が要る) |
+| `references/avatars.md` | 素体の情報(`avatar.md`)の雛形と、各項目の調べ方 |
+| `references/scale-tables.md` | 素体間のスケール対応表の雛形 |
+| `unity/snippets/ma_census.cs` | シーンのアバターと、既存の服の MA の使い方を集計する(読むだけ) |
+| `unity/snippets/place_outfits.cs` | 服を色違いごとに置いて着せる |
+| `unity/snippets/blendshape_sync_audit.cs` | 素体と同名のシェイプキーの同期漏れを調べ、Blendshape Sync を足す |
+| `unity/snippets/screenshots.cs` | 色違いを1色ずつ正面から撮る |
+| `unity/KisekaeBridge.cs`、`scripts/bridge.py` | MCP も uloop も無いときの予備の受け口 |
+
+`unity/snippets/*.cs` は uloop の `execute-dynamic-code` で実行する C# で、冒頭の `// ==== CONFIG ====` だけを書き換えて使う。スキルの中のファイルは直接書き換えず、スクラッチパッドにコピーしてから書き換える。
 
 Python は `python -I` で実行する(ダウンロードしたファイルと同じ場所のモジュールを読まないため)。Pillow が無ければ、ユーザーの環境を汚さないよう `uv run --no-project --with pillow python -I ...` で動かす。
-以下、`$S` はこのスキルのディレクトリを指す。
+以下、`$S` はこのスキルのディレクトリ、`$P` は Unity プロジェクトのディレクトリを指す。
 
 ## 手順
+
+### 0. 素体の情報をそろえる
+
+`$P/.claude/kisekae/avatar.md` と `$P/.claude/kisekae/scale-tables.md` を読む。
+
+`avatar.md` が無い、または項目が足りないときは、`references/avatars.md` の雛形と調べ方に従って作る。
+
+1. Unity の操作手段を選ぶ(手順 2)。
+2. `ma_census.cs` を実行し、シーンのアバター、素体の prefab、体のメッシュ、既存の服の Shape Changer / Blendshape Sync の使い方を集める。
+3. シーンの運用(服ごとにアバターを複製するか、など)は、シーンのルートの並びと、服入りのアバターの中身から読み取る。
+4. わからない項目と、素体名・共通素体は、ユーザーに確かめる。
+5. 書いた `avatar.md` をユーザーに見せる。
+
+スケール対応表は、他の素体用の衣装を流用するときに要る。無ければ、ユーザーに対応表(素体の配布ページや説明画像など)をもらって、`references/scale-tables.md` の雛形で `$P/.claude/kisekae/scale-tables.md` に書く。推測で倍率を決めない。
 
 ### 1. 衣装を探す
 
 ```
-python -I $S/scripts/scan_booth.py --days 7 --avatar <base> --project <project>
+python -I $S/scripts/scan_booth.py --days 7 --avatar <素体名> --project $P
 ```
 
 各アイテムを次のどれかに分ける。
 
 - **素体対応の衣装**: `avatarPrefabs` が空でない。そのまま着せる対象
-- **他の素体用の衣装**: 衣装らしい prefab はあるが、素体名が合わない(例: Plum に対し Lime 用だけ)
+- **他の素体用の衣装**: 衣装らしい prefab はあるが、素体名が合わない(共通素体の別アバター用など)
 - **衣装以外**: ワールド用の小物、ギミック、食べ物など
 - **マテリアルパック**: 同じ作者の衣装の色違い(`_Materialpack_...`, `..._Material`)。本体と組みにする
 
 `alreadyInProject` が埋まっているものは取り込み済みの可能性が高い。readme(`readmes`)に前提ツール(lilToon、UnlitWF、MA、AAO など)が書かれていれば読み、プロジェクトに入っているか確かめる。
 
 判断がつかないもの、他の素体用の衣装は、AskUserQuestion でユーザーに聞く。
-他の素体用を着せる場合、`references/scale-tables.md` の倍率を使う。表に無い組み合わせは、素体間のスケールの対応表をユーザーからもらって表に追記し、それに従う(推測で合わせない)。
+他の素体用を着せる場合は、`scale-tables.md` の倍率を使う。表に無い組み合わせは、ユーザーに聞いて表に追記する。
 同じパッケージが `xxx (1)` として再ダウンロードされていることがある。scan_booth.py は新しい方を採る。
 
 ### 2. Unity の操作手段を選ぶ
@@ -60,7 +81,7 @@ python -I $S/scripts/scan_booth.py --days 7 --avatar <base> --project <project>
 
 | 手段 | 確かめ方 | 向いている用途 |
 |---|---|---|
-| **uloop**(Unity CLI Loop) | プロジェクトに `.claude/skills/uloop-*` があるか、`uloop status` | **主力**。`uloop execute-dynamic-code --code-file <cs>` で任意の C# を実行できる。MA などパッケージの型を直接呼べ、リフレクションも使える |
+| **uloop**(Unity CLI Loop) | プロジェクトに `.claude/skills/uloop-*` があるか、`uloop status` | **主力**。`uloop execute-dynamic-code --code-file <cs>` で任意の C# を実行できる。MA などパッケージの型を直接呼べ、リフレクションも使える。`unity/snippets/*.cs` はこれで動かす |
 | **Unity 公式 MCP**(AI Assistant の relay) | ToolSearch で `unity-mcp` | インポートの開始、シーンの状態確認などの軽い操作 |
 | **CoplayDev の MCP**(MCP for Unity) | ToolSearch で `mcpforunity` / `manage_gameobject` | ヒエラルキーの取得、オブジェクトの操作 |
 | **Unity CLI** | Unity 6 以降で Pipeline パッケージが入っていれば `unity status` | `unity command` |
@@ -70,66 +91,69 @@ python -I $S/scripts/scan_booth.py --days 7 --avatar <base> --project <project>
 
 #### 手段ごとの注意
 
-- **Unity 公式 MCP の `Unity_RunCommand`**
-  - `System.Reflection` は使えない。Modular Avatar のアセンブリも参照できない(`nadena` が見つからない)。
-  - `EditorApplication.ExecuteMenuItem("GameObject/Modular Avatar/Setup Outfit")` は、選択中のオブジェクトがメニューに渡らず、**エラーも出さずに何もしない**。Setup Outfit は uloop で呼ぶ。
-  - `AssetDatabase.DeleteAsset` など、Unity 側で確認が要る操作は「User interactions are not supported」で失敗する。アセットの削除はユーザーに頼むか、自分で置いたファイルに限ってファイルとして消す。
-  - コンパイル中・再読み込み中は「Unity not detected」になる。送った命令は実行されていないので、落ち着いてから送り直してよい。
 - **uloop**
-  - PowerShell では `--code` の引用符が崩れやすいので、C# はスクラッチパッドのファイルに書いて `--code-file` で渡す。
+  - PowerShell では `--code` の引用符が崩れやすいので、C# はファイルに書いて `--code-file` で渡す。
   - 結果は JSON。`python -I -c` で `Success`、`ErrorMessage`、`Result`、`CompilationErrors` を取り出して読む。
+  - スニペットの中で変数名 `ct` を使わない(uloop が CancellationToken に使っていて、コンパイルエラーになる)。
   - 再読み込み直後は「runtime was disposed」になる。少し待って送り直す。
-  - Setup Outfit は `nadena.dev.modular_avatar.core.editor.SetupOutfit.SetupOutfitUI(go)` を直接呼ぶ。
+- **Unity 公式 MCP の `Unity_RunCommand`**
+  - `System.Reflection` は使えない。Modular Avatar のアセンブリも参照できない。
+  - `EditorApplication.ExecuteMenuItem("GameObject/Modular Avatar/Setup Outfit")` は、選択中のオブジェクトがメニューに渡らず、**エラーも出さずに何もしない**。Setup Outfit は uloop で呼ぶ。
+  - `AssetDatabase.DeleteAsset` など、Unity 側で確認が要る操作は「User interactions are not supported」で失敗する。
+  - コンパイル中・再読み込み中は「Unity not detected」になる。送った命令は実行されていないので、落ち着いてから送り直してよい。
 - **インポート**: `AssetDatabase.ImportPackage(path, false)` は非同期で、すぐ戻る。複数をまとめて呼べば順に処理される。終わったかは、各パッケージの最上位フォルダーがファイルシステムに現れるかで確かめる。スクリプト入りのパッケージがあると、その後にコンパイルが何回か走る。
 
 ### 3. インポートの後の確認
 
-- 各フォルダーの prefab とマテリアルを一覧する。
+- 各フォルダーの prefab とマテリアルを一覧し、色違いの持ち方(色ごとの prefab か、マテリアルだけか)を調べる。
 - マテリアルのシェーダーを集計し、`Hidden/InternalErrorShader` だけを壊れたものとして数える。lilToon のアウトライン版などは `Hidden/lilToon...` という名前なので、`Hidden/` だけで判定しない。
-- 壊れたシェーダーがあれば、readme の前提ツール(UnlitWF など)が入っていないのが原因のことが多い。ユーザーに伝える。
+- 壊れたシェーダーがあれば、readme の前提ツール(UnlitWF など)が入っていないのが原因のことが多い。ユーザーに伝え、`avatar.md` の「未導入の前提ツール」に書く。
 
 ### 4. 配置して着せる
 
-まずシーンの運用を見る。アバターを服ごとに複製して `<アバター名>_<服名>` を並べている(素体の prefab を元に、服ごとにアバターを分けている)シーンでは、それに合わせる。
+`avatar.md` の「シーンの運用」に合わせる。
 
-- 素体の prefab から `<アバター名>_<服名>` を新しく作り、既存の服入りのアバターと同じく、下着などのオン・オフも揃える。その中に全色を置く。素体そのものには服を入れない。
-- ユーザーが指定した名前のオブジェクトがシーンに無いときは、近い名前のアバター(例: `_plum` に対して `Plum_`)を探し、どれのことか判断がつかなければ聞く。
+- 服ごとにアバターを複製する運用なら、素体の prefab から `<アバター名>_<服名>` のような名前で新しく作り、「複製時にオフにするもの」をオフにして、その中に全色を置く。素体そのものには服を入れない。
+- 1体に服を足していく運用なら、そのアバターに直接置く。
+- ユーザーが指定した名前のオブジェクトがシーンに無いときは、`avatar.md` の呼び方の対応や近い名前のアバターを探し、判断がつかなければ聞く。
 
-服の置き方:
+`place_outfits.cs` の CONFIG に、素体の prefab、オフにするもの、服ごとの (アバター名, 倍率, 色の一覧) を書く。まず `DRY_RUN = true` でパスの間違いが無いか確かめ、`false` にして実行する。このスニペットは次を行う。
 
 - 色違いの prefab がある衣装: 全色を置く。名前は `<衣装名>_<色>`。最初の1色だけオン、残りはオフ。
-- 色違いがマテリアルだけの衣装: 本体を色の数だけ置き、Renderer のマテリアル名を調べて、色ごとに差し替える(同じ名前のスロットを、色のフォルダーの同名マテリアルに)。
-- **Modular Avatar が設定済みの服(`ModularAvatarMergeArmature` を持つ)には、Setup Outfit をしない。** `_MA` 版の prefab があれば、それを使う。ボーン名が独自(`Armature.<服名>`、`Hips(<服名>)` など)の服は、素の版だと Setup Outfit が失敗しやすい。
-- MA が無い服だけ Setup Outfit を実行し、実行後に `ModularAvatarMergeArmature` が付いたかを確かめる。
-- 服のルートに `VRCAvatarDescriptor` や `PipelineManager` が付いていると(服がアバターとして書き出されている)、Setup Outfit が「アバターの入れ子」として拒否する。外してから実行する。
-- prefab のルートには、作者が素体間の倍率を入れていることがある(例: Lime 用の FBX を流用した Plum 用 prefab が 0.9425)。素体対応の prefab の倍率はそのままにする。
-- 他の素体用の衣装は、`references/scale-tables.md` の倍率をルートに掛けてから Setup Outfit を実行する。
+- 色違いがマテリアルだけの衣装: 同じ prefab を色の数だけ置き、`swaps` で、置換元のマテリアル名を色ごとのマテリアルに差し替える。
+- **Modular Avatar が設定済みの服(`ModularAvatarMergeArmature` を持つ)には、Setup Outfit をしない。** MA が無い服だけ、Setup Outfit を実行する。
+- 服のルートに `VRCAvatarDescriptor` や `PipelineManager` が付いていると(服がアバターとして書き出されている)、Setup Outfit が「アバターの入れ子」として拒否するので、外してから実行する。
+- 他の素体用の衣装は、`scale-tables.md` の倍率をルートに掛けてから Setup Outfit を実行する。
+- 結果に `NULL MATERIAL SLOTS` が出たら、マテリアル参照が切れている。同じ服の別の色を手本に、その色のマテリアルフォルダーの同名マテリアルを、シーン上のインスタンスに割り当てる(prefab アセットは書き換えない)。
+
+置き方の判断:
+
+- `_MA` 版の prefab があれば、それを使う。ボーン名が独自(`Armature.<服名>`、`Hips(<服名>)` など)の服は、素の版だと Setup Outfit が失敗しやすい。
+- prefab のルートには、作者が素体間の倍率を入れていることがある(他の素体用の FBX を流用した prefab など)。素体対応の prefab の倍率はそのままにする。
 - 胸の大きさなど体型違いの prefab がある場合は、どれにするかユーザーに聞く。
 - **素体のシェイプキーを直接書き換えない。** 服側に MA Shape Changer があればそれに任せる。readme や prefab 内のメモ(「Please set the body shapekey ... to 100」のような名前の空オブジェクト)にある指定も、まず服の Shape Changer に入っていないか確かめる。
-- 参照が切れたマテリアル(Renderer のマテリアルが null)は、同じ服の別の色を手本に、その色のフォルダーの同名マテリアルを、シーン上のインスタンスに割り当てる。prefab アセットは書き換えない。
 
 #### 素体と同名のシェイプキーの同期(必ず行う)
 
-服を置いたら、`unity/snippets/blendshape_sync_audit.cs` で、服の各メッシュのシェイプキーのうち素体(`Body_base`)と同名のもの(`Breasts_small` など)が、Blendshape Sync か Shape Changer で扱われているかを調べる。
+服を置いたら、`blendshape_sync_audit.cs` で、服の各メッシュのシェイプキーのうち、素体のメッシュと同名のもの(胸の大きさなど)が、Blendshape Sync か Shape Changer で扱われているかを調べる。
 
-- まず `APPLY = false` で報告を見る。`missing` が空でない組み合わせがあれば、`APPLY = true` で Blendshape Sync を足し、もう一度 false で実行して残りが無いことを確かめる。
-- Shape Changer が同じ名前の素体シェイプキーを扱っているもの(`coveredByShapeChanger`)は、足さない。
-- 他の素体用の服を流用したときは、同期が抜けていることが多い(素体の `Breasts_small` などを変えていると、胸が貫通する)。
+- CONFIG の `BODY_MESHES` に、`avatar.md` の「体のメッシュ」を書く。
+- まず `APPLY = false` で報告を見る。`missing=[シェイプキー<-同期元のメッシュ]` の同期元が体のメッシュになっているか確かめてから、`APPLY = true` で Blendshape Sync を足す。もう一度 false で実行して、残りが無いことを確かめる。
+- Shape Changer が同じ名前の素体シェイプキーを扱っているもの(`coveredByShapeChanger`)には、足さない。
+- 他の素体用の服を流用したときは、同期が抜けていることが多い(素体の胸の大きさなどを変えていると、貫通する)。
 
-#### 体の貫通の対策(MA Shape Changer / Blendshape Sync)
+#### 体の貫通の対策(MA Shape Changer)
 
-ユーザーから貫通(乳首など)の指摘があれば、プロジェクト内の他の服で使われている MA コンポーネントの設定を調べ、同じ流儀で足す。
+ユーザーから貫通(胸など)の指摘があれば、`avatar.md` の「体を隠すシェイプキー」「胸の貫通対策」に従って、服の該当メッシュの Shape Changer に足す。`avatar.md` に無ければ、`ma_census.cs` で既存の服の流儀を調べて、同じものを使う(調べた結果は `avatar.md` に書き足す)。
 
-- シーン内の `ModularAvatarShapeChanger` と `ModularAvatarBlendshapeSync` を SerializedObject で全部書き出し、`ShapeName` を集計すると、その素体でよく使うシェイプキーがわかる(例: Plum 系なら `Chest_1_OFF` / `Chest_2_OFF` を `Set 100` で胸を隠す)。
-- 服の該当メッシュの Shape Changer の `m_shapes` に、`Object.referencePath = Body_base`、`ShapeName`、`ChangeType = Set`(enum の 1)、`Value = 100` の要素を足す。体型違いのメッシュ(`_Big` など)にも同じように足す。
-- Shape Changer や Blendshape Sync はビルド時(と NDMF プレビュー)に効くので、エディター上のカメラ撮影では効果を確かめにくい。ユーザーに、Gesture Manager やアップロード後に確かめてもらう。
+- Shape Changer の `m_shapes` に、`Object.referencePath = <体のメッシュ>`、`ShapeName`、`ChangeType = Set`(enum の 1)、`Value = 100` の要素を足す。体型違いのメッシュ(`_Big` など)にも同じように足す。
+- Shape Changer や Blendshape Sync はビルド時(と NDMF プレビュー)に効くので、エディター上のカメラ撮影では効果を確かめにくい。素体のシェイプキーを撮影のために直接変えても、NDMF プレビューが描画を差し替えるので見た目が変わらないことがある。ユーザーに、Gesture Manager やアップロード後に確かめてもらう。
 
 ### 5. 色ごとのスクショ
 
-`unity/snippets/screenshots.cs` の `targets` と `outDir` を書き換えて、uloop で実行する。衣装ごとに、1色だけをオンにして正面から撮り、他のアバターは撮影の間だけオフにして元に戻す。
+`screenshots.cs` の CONFIG に、撮るアバターと色違いの子の接頭辞(空なら、後から足した服を自動で見つける)、出力先、撮影時にオフにするルートを書いて実行する。衣装ごとに1色だけをオンにして正面から撮り、他のアバターは撮影の間だけオフにして元に戻す。画角は頭と両手の位置から決まる。
 
 ```
-uloop execute-dynamic-code --code-file <scratchpad>/kisekae/screenshots.cs
 uv run --no-project --with pillow python -I $S/scripts/contact_sheet.py <scratchpad>/kisekae/shots <scratchpad>/kisekae/sheets
 ```
 
@@ -145,6 +169,7 @@ uv run --no-project --with pillow python -I $S/scripts/contact_sheet.py <scratch
 ### 7. 後片付けと報告
 
 - スクラッチパッドに置いた C# やスクショは消さなくてよい。プロジェクトに置いたもの(KisekaeBridge など)は、消すかユーザーに聞く。
+- 作業で新しくわかった素体の情報(体を隠すシェイプキー、未導入の前提ツールなど)は、`avatar.md` に書き足す。
 - 最後に、インポートしたパッケージ、着せた衣装と選ばれた色、直したところ、残った問題(前提ツールの不足など)をまとめて報告する。
 
 ## 注意
@@ -152,15 +177,16 @@ uv run --no-project --with pillow python -I $S/scripts/contact_sheet.py <scratch
 - BOOTH のファイルはダウンロード物なので、unitypackage の中のスクリプトを自分で実行しない(Unity のインポートに任せる)。
 - シーンやプレハブの YAML を手で書き換えない。必ず Editor に操作させる。
 - ユーザーが Unity を操作中のときは、命令を送る前に一声かける。
+- 素体ごとの情報や、ユーザーのプロジェクトのパスを、このスキルのファイルに書かない。`$P/.claude/kisekae/` に書く。
 
 ## 付録: KisekaeBridge(MCP も uloop も無いとき)
 
-1. `unity/KisekaeBridge.cs` を `<project>/Assets/Editor/KisekaeBridge/KisekaeBridge.cs` にコピーする。
+1. `unity/KisekaeBridge.cs` を `$P/Assets/Editor/KisekaeBridge/KisekaeBridge.cs` にコピーする。
 2. Unity はウィンドウが前面に無いとスクリプトを読み込まないので、ユーザーに Unity のウィンドウを一度クリックしてもらう(PowerShell の `(New-Object -ComObject WScript.Shell).AppActivate(<pid>)` でも前面に出せる)。
-3. `<project>/Temp/KisekaeBridge/alive.txt` ができたら準備完了。
+3. `$P/Temp/KisekaeBridge/alive.txt` ができたら準備完了。
 
 ```
-python -I $S/scripts/bridge.py <project> '<JSON>' [--timeout 600]
+python -I $S/scripts/bridge.py $P '<JSON>' [--timeout 600]
 ```
 
 | cmd | 主な引数 | 内容 |

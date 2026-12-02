@@ -3,7 +3,7 @@
 usage:
   python -I bridge.py <ProjectPath> '<json request without id>' [--timeout SEC]
 example:
-  python -I bridge.py G:/VRChatProjects/Plum '{"cmd":"hierarchy","avatar":"_plum","depth":1}'
+  python -I bridge.py C:/Unity/MyAvatarProject '{"cmd":"hierarchy","avatar":"MyAvatar","depth":1}'
 Prints the response JSON. Exit 0 if ok, 1 if the bridge reported an error, 2 on timeout.
 """
 import json

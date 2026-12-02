@@ -4,7 +4,7 @@ usage:
   python -I scan_booth.py [--root DIR] [--days N] [--since YYYY-MM-DD] [--avatar NAME] [--project DIR]
 - root:    BOOTH Library Manager folder (default: %LOCALAPPDATA%/BOOTHLibraryManager)
 - days:    items whose folder changed in the last N days (default 7)
-- avatar:  mark prefabs whose path contains this avatar name (e.g. Plum)
+- avatar:  mark prefabs whose path contains this avatar name (e.g. the base avatar name used in outfit prefab paths)
 - project: Unity project; reports whether each package's top asset folder already exists there
 Output is JSON: one entry per item folder with its unitypackages, prefab paths and hints.
 """

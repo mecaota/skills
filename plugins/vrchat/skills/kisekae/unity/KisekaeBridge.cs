@@ -18,7 +18,7 @@ namespace Mecaota.Kisekae
     {
         public string id;
         public string cmd;
-        public string avatar;      // シーン上のアバターのルート名 (例: _plum)
+        public string avatar;      // シーン上のアバターのルート名 (例: MyAvatar)
         public string target;      // 対象オブジェクトのパス (avatar からの相対 or シーンのフルパス)
         public string prefab;      // Assets/... の prefab パス
         public string name;        // 配置後の名前

@@ -1,28 +1,58 @@
-// uloop execute-dynamic-code --code-file で実行する。avatars と outfitPrefix を書き換えて使う。
-// 服の各メッシュのシェイプキーのうち、素体(Body_base)と同名のものが、BlendshapeSync か ShapeChanger で扱われているかを調べる。
-// APPLY=true にすると、扱われていないものに BlendshapeSync を足す。まず false で報告を見てから true で実行する。
+// 服のメッシュのシェイプキーのうち、素体のメッシュと同名のものが、MA の Blendshape Sync か Shape Changer で
+// 扱われているかを調べる。uloop execute-dynamic-code --code-file で実行する。
+// スクラッチパッドにコピーし、CONFIG だけを書き換えて使う。まず APPLY = false で報告を見てから、true で実行する。
+//
+// - TARGETS: (アバターのルート名, 服の子の名前の接頭辞)。接頭辞が空なら、後から足した子(added override)のうち
+//   ModularAvatarMergeArmature を持つものを服として扱う。
+// - 素体のメッシュ: <project>/.claude/kisekae/avatar.md の「体のメッシュ」を BODY_MESHES に書く(例: { "Body" })。
+//   空なら、アバター直下でオンになっている SkinnedMeshRenderer のうち、服に含まれないものを、シェイプキーの多い順に使う
+//   (顔や髪のメッシュも候補に入る)。報告の missing=[名前<-メッシュ] で、どのメッシュから同期するかを確かめてから APPLY する。
+// - IGNORE_SHAPES に一致するもの(区切り用の名前など)は数えない。
+// - 扱われていない(missing)ものがあり APPLY = true なら、そのメッシュの Blendshape Sync に足す(無ければ付ける)。
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using System.Linq;
 using System.Text;
 using System.Collections.Generic;
-// APPLY: false = report only, true = add missing BlendshapeSync bindings
+
+// ==== CONFIG ====
 bool APPLY = false;
+var TARGETS = new (string avatar, string prefix)[] {
+    ("MyAvatar_ExampleOutfit", ""),
+};
+string[] BODY_MESHES = { };
+System.Func<string, bool> IGNORE_SHAPES = n => n.StartsWith("-") || n.StartsWith("=") || n.Trim() == "";
+// ==== /CONFIG ====
+
 var sb = new StringBuilder();
 var scene = EditorSceneManager.GetActiveScene();
-var avatars = new[] { "Plum_SoftDay", "Plum_MellowHouse", "Plum_DearWinter", "Plum_NamaikiBunny", "Plum_VRC_DR_07", "Plum_VRC_DR_02", "Plum_SKMZ", "Plum_BunnyTre", "Plum_KnitLetter" };
-var outfitPrefix = new[] { "Soft_Day_", "Mellow_House_", "Dear_Winter_", "NamaikiBunny_", "VRC_DR_07_", "VRC_DR_02_", "SKMZ_", "BunnyTre_", "knit_Letter_" };
-int added = 0;
-for (int ai = 0; ai < avatars.Length; ai++)
+System.Func<Transform, bool> hasMA = t => t.GetComponentsInChildren<Component>(true).Any(c => c != null && c.GetType().Name == "ModularAvatarMergeArmature");
+System.Func<Transform, Transform, string> relPath = null;
+relPath = (root, t) => t.parent == root ? t.name : relPath(root, t.parent) + "/" + t.name;
+int added = 0, missingTotal = 0;
+foreach (var tg in TARGETS)
 {
-    var av = scene.GetRootGameObjects().First(g => g.name == avatars[ai]);
-    var body = av.transform.Find("Body_base").GetComponent<SkinnedMeshRenderer>();
-    var bodyShapes = new HashSet<string>(Enumerable.Range(0, body.sharedMesh.blendShapeCount).Select(i => body.sharedMesh.GetBlendShapeName(i)).Where(n => !n.StartsWith("-")));
-    foreach (Transform outfit in av.transform)
+    var av = scene.GetRootGameObjects().FirstOrDefault(g => g.name == tg.avatar);
+    if (av == null) { sb.AppendLine("ERROR avatar not found: " + tg.avatar); continue; }
+    var outfits = av.transform.Cast<Transform>().Where(t => string.IsNullOrEmpty(tg.prefix)
+        ? (PrefabUtility.IsAddedGameObjectOverride(t.gameObject) && hasMA(t))
+        : t.name.StartsWith(tg.prefix)).ToList();
+    var bodies = av.transform.Cast<Transform>().Where(t => !outfits.Contains(t) && (BODY_MESHES.Length > 0 || t.gameObject.activeSelf))
+        .Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(s => s != null && s.sharedMesh != null && s.sharedMesh.blendShapeCount > 0)
+        .OrderBy(s => BODY_MESHES.Length == 0 ? 0 : (System.Array.IndexOf(BODY_MESHES, s.name) < 0 ? 999 : System.Array.IndexOf(BODY_MESHES, s.name)))
+        .ThenByDescending(s => s.sharedMesh.blendShapeCount)
+        .Where(s => BODY_MESHES.Length == 0 || BODY_MESHES.Contains(s.name)).ToList();
+    var shapeOwner = new Dictionary<string, SkinnedMeshRenderer>();
+    foreach (var b in bodies)
+        for (int i = 0; i < b.sharedMesh.blendShapeCount; i++)
+        {
+            var n = b.sharedMesh.GetBlendShapeName(i);
+            if (!IGNORE_SHAPES(n) && !shapeOwner.ContainsKey(n)) shapeOwner[n] = b;
+        }
+    sb.AppendLine("## " + tg.avatar + ": body meshes = " + string.Join(", ", bodies.Select(b => b.name)) + "; outfits = " + outfits.Count);
+    foreach (var outfit in outfits)
     {
-        if (!outfit.name.StartsWith(outfitPrefix[ai])) continue;
-        // body shapes changed by shape changers anywhere in this outfit
         var changed = new HashSet<string>();
         foreach (var sc in outfit.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarShapeChanger>(true))
         {
@@ -32,8 +62,7 @@ for (int ai = 0; ai < avatars.Length; ai++)
         foreach (var smr in outfit.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (smr.sharedMesh == null) continue;
-            var local = Enumerable.Range(0, smr.sharedMesh.blendShapeCount).Select(i => smr.sharedMesh.GetBlendShapeName(i)).ToList();
-            var matches = local.Where(n => bodyShapes.Contains(n)).ToList();
+            var matches = Enumerable.Range(0, smr.sharedMesh.blendShapeCount).Select(i => smr.sharedMesh.GetBlendShapeName(i)).Where(n => shapeOwner.ContainsKey(n)).ToList();
             if (matches.Count == 0) continue;
             var sync = smr.GetComponent<nadena.dev.modular_avatar.core.ModularAvatarBlendshapeSync>();
             var synced = new HashSet<string>();
@@ -50,18 +79,21 @@ for (int ai = 0; ai < avatars.Length; ai++)
             var missing = matches.Where(n => !synced.Contains(n) && !changed.Contains(n)).ToList();
             var viaChanger = matches.Where(n => !synced.Contains(n) && changed.Contains(n)).ToList();
             if (missing.Count == 0 && viaChanger.Count == 0) continue;
-            sb.AppendLine(avatars[ai] + "/" + outfit.name + "/" + smr.name + ": missing=[" + string.Join(",", missing) + "] coveredByShapeChanger=[" + string.Join(",", viaChanger) + "]");
+            missingTotal += missing.Count;
+            sb.AppendLine(outfit.name + "/" + smr.name + ": missing=[" + string.Join(",", missing.Select(n => n + "<-" + shapeOwner[n].name)) + "] coveredByShapeChanger=[" + string.Join(",", viaChanger) + "]");
             if (APPLY && missing.Count > 0)
             {
                 if (sync == null) sync = Undo.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarBlendshapeSync>(smr.gameObject);
                 var so = new SerializedObject(sync); var arr = so.FindProperty("Bindings");
                 foreach (var n in missing)
                 {
+                    var owner = shapeOwner[n];
                     arr.InsertArrayElementAtIndex(arr.arraySize);
                     var e = arr.GetArrayElementAtIndex(arr.arraySize - 1);
-                    e.FindPropertyRelative("ReferenceMesh").FindPropertyRelative("referencePath").stringValue = "Body_base";
-                    var tgt = e.FindPropertyRelative("ReferenceMesh").FindPropertyRelative("targetObject");
-                    if (tgt != null) tgt.objectReferenceValue = body.gameObject;
+                    var refm = e.FindPropertyRelative("ReferenceMesh");
+                    refm.FindPropertyRelative("referencePath").stringValue = relPath(av.transform, owner.transform);
+                    var tgt = refm.FindPropertyRelative("targetObject");
+                    if (tgt != null) tgt.objectReferenceValue = owner.gameObject;
                     e.FindPropertyRelative("Blendshape").stringValue = n;
                     e.FindPropertyRelative("LocalBlendshape").stringValue = "";
                     added++;
@@ -71,7 +103,6 @@ for (int ai = 0; ai < avatars.Length; ai++)
         }
     }
 }
-if (APPLY) EditorSceneManager.MarkSceneDirty(scene);
-sb.AppendLine("added bindings: " + added);
+if (APPLY && added > 0) EditorSceneManager.MarkSceneDirty(scene);
+sb.AppendLine("missing: " + missingTotal + ", added bindings: " + added + (APPLY ? "" : " (APPLY=false)"));
 return sb.ToString();
-
