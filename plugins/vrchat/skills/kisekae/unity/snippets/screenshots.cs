@@ -2,7 +2,7 @@
 // スクラッチパッドにコピーし、CONFIG だけを書き換えて使う。
 //
 // - TARGETS: (アバターのルート名, 色違いの子の名前の接頭辞)。接頭辞が空なら、アバターが prefab のインスタンスのとき、
-//   後から足した子(added override)のうち ModularAvatarMergeArmature を持つものを色違いとして扱う。
+//   素体の prefab(BASE_PREFAB)の直下に無い子のうち、ModularAvatarMergeArmature を持つものを色違いとして扱う。
 // - 撮影の間だけ、シーンの他のアバター(VRCAvatarDescriptor を持つルート)と HIDE_ROOTS をオフにし、最後に元へ戻す。
 // - 画角は Humanoid の頭と両手の位置から決める(T ポーズの腕まで入る)。
 // - 出力: OUT_DIR/<アバター名>/<子の名前>.png。contact_sheet.py で比較画像にまとめる。
@@ -14,6 +14,7 @@ using System.Text;
 using System.Collections.Generic;
 
 // ==== CONFIG ====
+string BASE_PREFAB = "";   // avatar.md の「素体の prefab」。空なら、アバターの元の prefab をたどって探す
 string OUT_DIR = @"<SCRATCHPAD>\kisekae\shots";
 var TARGETS = new (string avatar, string prefix)[] {
     ("MyAvatar_ExampleOutfit", ""),
@@ -44,8 +45,17 @@ try
         var av = roots.FirstOrDefault(g => g.name == tg.avatar);
         if (av == null) { sb.AppendLine("ERROR avatar not found: " + tg.avatar); continue; }
         av.SetActive(true);
+    // 素体の prefab の直下にある子の名前。これに無く Merge Armature を持つ子を服とみなす
+    GameObject baseAsset = string.IsNullOrEmpty(BASE_PREFAB) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(BASE_PREFAB);
+        if (baseAsset == null)
+        {
+            // 未指定なら、アバターの元の prefab をたどる。アバターと同じ名前の Variant(着せ替え後に保存したもの)は飛ばす
+            baseAsset = PrefabUtility.GetCorrespondingObjectFromSource(av);
+            while (baseAsset != null && baseAsset.name == av.name) baseAsset = PrefabUtility.GetCorrespondingObjectFromSource(baseAsset);
+        }
+    var baseChildren = new System.Collections.Generic.HashSet<string>(baseAsset == null ? new string[0] : baseAsset.transform.Cast<Transform>().Select(c => c.name));
         var variants = av.transform.Cast<Transform>().Where(t => string.IsNullOrEmpty(tg.prefix)
-            ? (PrefabUtility.IsAddedGameObjectOverride(t.gameObject) && hasMA(t))
+            ? (hasMA(t) && !baseChildren.Contains(t.name))
             : t.name.StartsWith(tg.prefix)).ToList();
         if (variants.Count == 0) { sb.AppendLine("ERROR no variants under " + tg.avatar); av.SetActive(false); continue; }
         var vstate = variants.ToDictionary(t => t, t => t.gameObject.activeSelf);

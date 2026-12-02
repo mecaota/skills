@@ -7,7 +7,7 @@
 // 2. 同期漏れの確認: 服のメッシュのシェイプキーのうち、素体のメッシュと同名のものが、参照の正しい Blendshape Sync か
 //    Shape Changer で扱われているか。扱われていない(missing)ものは、APPLY = true なら Blendshape Sync に足す。
 //
-// - TARGETS: (アバターのルート名, 服の子の名前の接頭辞)。接頭辞が空なら、後から足した子(added override)のうち
+// - TARGETS: (アバターのルート名, 服の子の名前の接頭辞)。接頭辞が空なら、素体の prefab(BASE_PREFAB)の直下に無い子のうち
 //   ModularAvatarMergeArmature を持つものを服として扱う。
 // - BODY_MESHES: <project>/.claude/kisekae/avatar.md の「体のメッシュ」を書く(例: { "Body" })。
 //   空なら、アバター直下でオンになっている SkinnedMeshRenderer のうち、服に含まれないものを、シェイプキーの多い順に使う
@@ -21,6 +21,7 @@ using System.Text;
 using System.Collections.Generic;
 
 // ==== CONFIG ====
+string BASE_PREFAB = "";   // avatar.md の「素体の prefab」。空なら、アバターの元の prefab をたどって探す
 bool APPLY = false;
 var TARGETS = new (string avatar, string prefix)[] {
     ("MyAvatar_ExampleOutfit", ""),
@@ -39,8 +40,17 @@ foreach (var tg in TARGETS)
 {
     var av = scene.GetRootGameObjects().FirstOrDefault(g => g.name == tg.avatar);
     if (av == null) { sb.AppendLine("ERROR avatar not found: " + tg.avatar); continue; }
+    // 素体の prefab の直下にある子の名前。これに無く Merge Armature を持つ子を服とみなす
+    GameObject baseAsset = string.IsNullOrEmpty(BASE_PREFAB) ? null : AssetDatabase.LoadAssetAtPath<GameObject>(BASE_PREFAB);
+    if (baseAsset == null)
+    {
+        // 未指定なら、アバターの元の prefab をたどる。アバターと同じ名前の Variant(着せ替え後に保存したもの)は飛ばす
+        baseAsset = PrefabUtility.GetCorrespondingObjectFromSource(av);
+        while (baseAsset != null && baseAsset.name == av.name) baseAsset = PrefabUtility.GetCorrespondingObjectFromSource(baseAsset);
+    }
+    var baseChildren = new System.Collections.Generic.HashSet<string>(baseAsset == null ? new string[0] : baseAsset.transform.Cast<Transform>().Select(c => c.name));
     var outfits = av.transform.Cast<Transform>().Where(t => string.IsNullOrEmpty(tg.prefix)
-        ? (PrefabUtility.IsAddedGameObjectOverride(t.gameObject) && hasMA(t))
+        ? (hasMA(t) && !baseChildren.Contains(t.name))
         : t.name.StartsWith(tg.prefix)).ToList();
     var bodies = av.transform.Cast<Transform>().Where(t => !outfits.Contains(t) && (BODY_MESHES.Length > 0 || t.gameObject.activeSelf))
         .Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(s => s != null && s.sharedMesh != null && s.sharedMesh.blendShapeCount > 0)

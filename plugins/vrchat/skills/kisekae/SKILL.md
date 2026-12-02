@@ -1,7 +1,7 @@
 ---
 name: kisekae
 description: BOOTH Library Manager に追加された VRChat 向けの衣装(unitypackage)を、起動中の Unity プロジェクトにインポートし、アバターのヒエラルキーに配置して Modular Avatar で着せるスキル。色違いがあれば全色を配置し、色ごとにスクショを撮ってユーザーに選ばせる。他の素体用の衣装は、素体間のスケール対応表で倍率を掛けて流用する。「服を着せて」「BOOTH の新しい服を入れて」「kisekae」「着せ替えして」などの依頼で使う。
-version: 4
+version: 5
 ---
 
 # 着せ替え (kisekae)
@@ -30,10 +30,13 @@ BOOTH Library Manager に追加された衣装を Unity に取り込み、アバ
 | `unity/snippets/ma_census.cs` | 素体のメッシュ、ボーン、シェイプキー、既存の服の MA の使い方を集計する(読むだけ。初回の記録に使う) |
 | `unity/snippets/place_outfits.cs` | 服を色違いごとに置いて着せる |
 | `unity/snippets/blendshape_sync_audit.cs` | 服の MA の参照のずれと、素体と同名のシェイプキーの同期漏れを調べて直す |
+| `unity/snippets/bone_match_audit.cs` | 服のボーンが素体のボーンと正しく対応しているかを調べる(読むだけ) |
 | `unity/snippets/screenshots.cs` | 色違いを1色ずつ正面から撮る |
+| `unity/snippets/save_variants.cs` | 着せ替え後のアバターを Prefab Variant として保存する |
 | `unity/KisekaeBridge.cs`、`scripts/bridge.py` | MCP も uloop も無いときの予備の受け口 |
 
 `unity/snippets/*.cs` は uloop の `execute-dynamic-code` で実行する C# で、冒頭の `// ==== CONFIG ====` だけを書き換えて使う。スキルの中のファイルは直接書き換えず、スクラッチパッドにコピーしてから書き換える。
+服を自動で見つけるスニペット(`bone_match_audit.cs`、`blendshape_sync_audit.cs`、`screenshots.cs`)は、「素体の prefab の直下に無く、Merge Armature を持つ子」を服とみなす。CONFIG の `BASE_PREFAB` に `avatar.md` の「素体の prefab」を書いておく(着せ替え後に Prefab Variant として保存したアバターでも、素体の部品を服と取り違えない)。
 
 Python は `python -I` で実行する(ダウンロードしたファイルと同じ場所のモジュールを読まないため)。Pillow が無ければ、ユーザーの環境を汚さないよう `uv run --no-project --with pillow python -I ...` で動かす。
 以下、`$S` はこのスキルのディレクトリ、`$P` は Unity プロジェクトのディレクトリを指す。
@@ -147,6 +150,20 @@ python -I $S/scripts/scan_booth.py --days 7 --avatar <素体名> --project $P
 - 胸の大きさなど体型違いの prefab がある場合は、どれにするかユーザーに聞く。
 - **素体のシェイプキーを直接書き換えない。** 服側に MA Shape Changer があればそれに任せる。readme や prefab 内のメモ(「Please set the body shapekey ... to 100」のような名前の空オブジェクト)にある指定も、まず服の Shape Changer に入っていないか確かめる。
 
+#### ボーンの照合(初回は必ず行う)
+
+このプロジェクトで初めて Blendshape Sync を使うとき(`avatar.md` の「ボーン照合」が未確認のとき)は、同期の確認の前に、`bone_match_audit.cs` で服のボーンが素体のボーンと対応しているかを確かめる。Blendshape Sync や Shape Changer が正しくても、ボーンの対応がずれていると、服が体に追従せず、貫通や浮きが出るため。2回目以降も、他の素体用の服を流用したときや、見た目がおかしいときは実行する。
+
+報告の読み方:
+
+- `UNRESOLVED mergeTarget`: Merge Armature の統合先が素体に無い。必ず直す。
+- `major N/M`: 素体の主な Humanoid ボーンのうち、服側に対応があった数。服が覆う範囲より少なければ、対応がずれている疑い(上半身だけの服なら、脚が無くてよい)。
+- `SUSPECT`: 区切りや大文字・小文字、Left/Right と L/R の違いを無視すると素体のボーンと同じ名前なのに、対応しなかったボーン。命名や階層の違い。そのボーンにメッシュのウェイトが乗っていれば、直す必要がある(ウェイトが乗っていない残りのボーンなら、害は無い)。
+- `OFFSET`: 対応したボーンどうしの位置のずれ。倍率の間違いや、ポーズの違いの疑い。ハイヒール用の靴などで、脚先だけ数 cm ずれるのは想定どおりのことがある。
+- `outfit-only`: 服独自のボーン(揺れもの、アクセサリーなど)。対応しないのが正常。
+
+確かめた結果(問題なし、または見つけた問題と対処)を、`avatar.md` の「ボーン照合」に記録する。
+
 #### MA の参照と、素体と同名のシェイプキーの同期(必ず行う)
 
 服を置いたら、`blendshape_sync_audit.cs` で次を調べる。
@@ -186,7 +203,19 @@ uv run --no-project --with pillow python -I $S/scripts/contact_sheet.py <scratch
 - 選ばれた色をオンにし、他の色はオフにする。
 - 選ばれなかった色を削除するかオフで残すか、シーンを保存するかをユーザーに聞く。
 
-### 7. 後片付けと報告
+### 7. Prefab Variant として保存する
+
+着せ替え後のアバターを、素体の prefab の Prefab Variant として保存する。
+
+1. **保存先は毎回 AskUserQuestion で聞く。** 前回の保存先が `avatar.md` の「Prefab Variant の保存先」にあれば、それを最初の選択肢(Recommended)にする。パスには `{scene}`(シーン名)と `{avatar}`(アバター名)を使える。
+2. `save_variants.cs` の CONFIG に、保存するアバターと保存先を書き、`DRY_RUN = true` で保存先と元の prefab を確かめる。元の prefab が素体の prefab でなければ、ユーザーに伝える。
+3. `DRY_RUN = false` で保存する。シーンのアバターは、保存した Variant のインスタンスにつなぎ替わる(`CONNECT = true`)。結果の `type=Variant` と `base=` を確かめる。
+4. つなぎ替えでシーンが変わるので、シーンを保存する。
+5. 選ばれた保存先を `avatar.md` の「Prefab Variant の保存先」に書く(次回の候補にする)。
+
+同じパスに prefab があるものは、既定では飛ばす(`OVERWRITE = false`)。上書きするかはユーザーに聞く。
+
+### 8. 後片付けと報告
 
 - スクラッチパッドに置いた C# やスクショは消さなくてよい。プロジェクトに置いたもの(KisekaeBridge など)は、消すかユーザーに聞く。
 - 作業で新しくわかった素体の情報(体を隠すシェイプキー、未導入の前提ツールなど)は、`avatar.md` に書き足す。

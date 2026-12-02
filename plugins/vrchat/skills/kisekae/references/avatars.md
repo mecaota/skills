@@ -26,6 +26,7 @@ kisekae スキルが、このプロジェクトで初めて動いたときに記
 | 複製時にオフにするもの | |
 | 撮影時にオフにするルート | |
 | 未導入の前提ツール | |
+| Prefab Variant の保存先 | |
 
 ## メッシュ
 
@@ -42,6 +43,7 @@ kisekae スキルが、このプロジェクトで初めて動いたときに記
 | 主なボーン | |
 | Humanoid 以外 | |
 | 服側でよくある名前 | |
+| ボーン照合 | 未確認 |
 
 ## 体のメッシュのシェイプキー
 
@@ -76,4 +78,6 @@ kisekae スキルが、このプロジェクトで初めて動いたときに記
 | ボーン | 「armature」と「non-humanoid bones」 |
 | シェイプキー | 「shapekeys of <体のメッシュ>」。区切りの名前ごとのグループと、0 でない値 |
 | MA の流儀 | 「3. existing outfits」の Shape Changer と Blendshape Sync の回数 |
+| ボーン照合 | 初めて Blendshape Sync を使うときに `bone_match_audit.cs` で確かめた結果と日付 |
+| Prefab Variant の保存先 | 前回ユーザーが選んだ保存先(`{scene}`、`{avatar}` を使った形)。次回の候補にする |
 | 注意 | 参照のずれ(`blendshape_sync_audit.cs` の fixable / broken)、素体付属の部品で触ってはいけないもの |
