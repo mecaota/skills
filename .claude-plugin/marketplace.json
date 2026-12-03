@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code 向けに、使い勝手の良くなったスキルを集めたマーケットプレイスです。",
-    "version": "0.6.1"
+    "version": "0.6.2"
   },
   "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
   "plugins": [
@@ -26,7 +26,7 @@
       "name": "japanese-review",
       "source": "./plugins/japanese-review",
       "description": "日本語で書いた文書を、Antigravity(gemini MCP)、gemini-api、セルフレビューの順で校正するスキルです。",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "category": "productivity",
       "keywords": [
         "japanese",
