@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code 向けに、使い勝手の良くなったスキルを集めたマーケットプレイスです。",
-    "version": "0.6.2"
+    "version": "0.7.1"
   },
   "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
   "plugins": [
@@ -13,7 +13,7 @@
       "name": "retrospective",
       "source": "./plugins/retrospective",
       "description": "作業後にモデル・effort とサブエージェントの使い方が適切だったかを振り返り、教訓をログに記録するスキルです。CLAUDE.md への反映は claude-md-management プラグインに任せます。",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "category": "productivity",
       "keywords": [
         "retrospective",
@@ -40,7 +40,7 @@
       "name": "orchestrator",
       "source": "./plugins/orchestrator",
       "description": "メインセッションを自分では作業しない指揮塔にして、サブセッションとサブエージェントに下請けに出すスキルです。どこまで任せるかをオプションで指定できます。",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "category": "productivity",
       "keywords": [
         "delegate",
