@@ -63,6 +63,21 @@
         "inline-comment",
         "pending-review"
       ]
+    },
+    {
+      "name": "vrchat",
+      "source": "./plugins/vrchat",
+      "description": "VRChat のアバター改変を手伝うスキル集です。kisekae は、BOOTH Library Manager に追加された衣装を Unity にインポートしてアバターに着せ、色違いをスクショで比べて選べるようにします。",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "vrchat",
+        "unity",
+        "booth",
+        "modular-avatar",
+        "outfit",
+        "kisekae"
+      ]
     }
   ]
 }
