@@ -39,16 +39,18 @@ retrospective は、Anthropic 公式マーケットプレイス(claude-plugins-o
 - 「過去30日を振り返って」
 - 「アーカイブ済セッションだけ振り返って」
 - 「振り返ったらアーカイブして」
+- 「このセッションを振り返って local_…」
 
-オプションは次の3つです。
+オプションは次の4つです。
 
 | オプション | 既定 | 内容 |
 |---|---|---|
 | days | 0 | 0 は現在のセッションのみ。N(1以上)は直近 N 日間に活動があった全セッション |
 | archived_only | オフ | オンにするとアーカイブ済セッションだけが対象 |
 | auto_archive | オフ | オンにすると、振り返りとログへの記録が終わった後に対象のセッションをアーカイブする。days=0 なら現在のセッション、days が 1 以上なら振り返った各セッション |
+| session | なし | `session=<local_…ID>` で指定したセッションだけが対象(カンマ区切りで複数可)。現在のセッションは含めず、`days` と `archived_only` は無視 |
 
-`days` を 1 以上にする場合と、`archived_only`・`auto_archive` を使う場合は、Claude デスクトップアプリなどが提供するセッション管理ツール(`mcp__ccd_session_mgmt__*`)が必要です。使えない環境では、現在の会話だけを振り返り、アーカイブは行いません。
+`days` を 1 以上にする場合と、`archived_only`・`auto_archive`・`session` を使う場合は、Claude デスクトップアプリなどが提供するセッション管理ツール(`mcp__ccd_session_mgmt__*`)が必要です。使えない環境では、現在の会話だけを振り返り、アーカイブは行いません。
 
 `auto_archive` の動作は次のとおりです。
 
@@ -56,6 +58,15 @@ retrospective は、Anthropic 公式マーケットプレイス(claude-plugins-o
 - `archived_only` と組み合わせた場合、対象はすでにアーカイブ済なので何もしません。
 - 作業中のセッションと、未コミットの変更があるセッションはアーカイブしません。アーカイブすると worktree も片付けられるためです。
 - 現在のセッションは、報告を出し終えてから最後にアーカイブします。アーカイブすると会話はそこで終わります。設定の変更や、スキル化の問い合わせ、claude-md-management による CLAUDE.md への反映など、承認を待っている提案があるときは、現在のセッションはアーカイブしません。
+- `session` を指定した場合は、指定したセッションも現在のセッションもアーカイブしません。
+
+`session` は、orchestrator のアーカイブ前フックから使うことを想定しています。
+
+```
+before_archive="retrospective:retrospective session={session_id}"
+```
+
+こう指定すると、orchestrator は対象のサブセッションをアーカイブする前に、メインセッションでこのスキルを実行します。`{session_id}` は対象サブセッションの `local_…` ID に置き換えられます。retrospective は対象のセッションにメッセージを送らず、アーカイブもしません。アーカイブは、orchestrator の合図を受けたサブセッション自身(または orchestrator)が行います。
 
 ## japanese-review の使い方
 
