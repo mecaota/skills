@@ -1013,7 +1013,6 @@ VERSION = json.loads(_read(".claude-plugin", "plugin.json").decode("utf-8"))["ve
 STATIC = {
     "/": (_read("static", "index.html"), "text/html; charset=utf-8"),
     "/app.js": (_read("static", "app.js"), "text/javascript; charset=utf-8"),
-    "/view.js": (_read("static", "view.js"), "text/javascript; charset=utf-8"),
     "/style.css": (_read("static", "style.css"), "text/css; charset=utf-8"),
 }
 CACHE = PrCache()

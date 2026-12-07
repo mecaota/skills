@@ -31,7 +31,7 @@
 
 ### 色の意味
 
-画面は、OS の設定にかかわらずダークモードで表示します。見た目は、GitHub のデザインシステム [Primer](https://primer.style) に合わせています。
+画面は、OS の設定にかかわらずダークモードで表示します。画面は、GitHub のデザインシステム [Primer](https://primer.style) の部品(`@primer/react`)で作っています。
 
 PR を、次に動くのが誰かで4つに分け、次の表の順に並べます。まとまりの見出し、左端の線、PR のアイコンを、表の色で表示します。
 
@@ -162,7 +162,19 @@ PR を読んだだけのセッション(レビューやリリースノートの�
 
 ## ライセンス
 
-画面には、Primer のデザイントークン、部品のスタイル、アイコンを使っています(MIT License)。ライセンスの全文は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
+画面には、React、Primer の部品とデザイントークン、Octicons などを同梱しています。同梱しているソフトウェアとライセンスの全文は、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
+
+## 画面の開発
+
+画面のソースは `ui/src` にあります。ビルドした結果(`static/app.js`、`static/style.css`、`THIRD_PARTY_NOTICES.md`)もリポジトリに入れているので、使うだけなら Node.js も npm も要りません。
+
+ソースを変えたら、Node.js(20 以降)で次を実行し、できたファイルも一緒にコミットします。`--ignore-scripts` は、依存パッケージのインストール時のスクリプトを実行しないためのものです。
+
+```bash
+cd plugins/pr-dashboard/ui && npm ci --ignore-scripts && npm run build
+```
+
+依存パッケージのバージョンは固定しているので、同じソースからは同じファイルができます。`npm run check` は、ビルドし直した結果がリポジトリのファイルと同じかを確かめます。作り直し忘れは、npm がなくても、次のテスト(`test_build.py`)で見つかります。
 
 ## テスト
 
