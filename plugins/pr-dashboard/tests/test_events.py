@@ -70,6 +70,8 @@ class HookFilter(unittest.TestCase):
                         "git -C $(git rev-parse --show-toplevel) push", "gh -R \"$O\"/r pr merge 1",
                         "git subtree --prefix=a push", "gh --hostname h pr create",
                         "cat <<E\nit's\nE\ngit push",
+                        "cat <<E\nit's\nE\ngh api 'repos/o/r/issues/1/comments' -F body=@b",
+                        "# don't\ngh api -H 'Accept: x' repos/o/r/pulls/1 -X PATCH",
                         "gh api x --jq '.a | .b' -X PATCH", "gh api x -X GET; gh api y -X POST"):
             self.assertTrue(hook.should_refresh(bash(command)), command)
             self.assertTrue(hook.should_refresh(bash(command, "PostToolUseFailure")), command)

@@ -23,7 +23,7 @@ CHANGES = re.compile((
     r"|stack\s+(?:push|submit|sync|merge|link|unstack)"
     r"|auth\s+(?:switch|login|logout))(?![\w-])").replace("{o}", OPTIONS))
 QUOTED = re.compile(r"""\\.|"((?:\\.|[^"\\])*)"|'([^']*)'|\$\(([^()]*)\)""", re.S)
-GH_API = re.compile(r"\bgh\s+api\b([^|;&\n]*)")
+GH_API = re.compile(r"gh\s+api\b([^|;&\n)]*)")
 METHOD = re.compile(r"\s(?:-[a-z]*X[\s=]*|--method[\s=]+)([A-Za-z]+)")
 FIELDS = re.compile(r"\s(?:-i?[fF]|--field\b|--raw-field\b|--input\b)")
 
@@ -60,9 +60,14 @@ def writes_by_api(args, whole):
 
 def changes_pr(command):
     command = command.replace("\\\n", " ")
-    return bool(CHANGES.search(command)) or any(
-        CHANGES.search(text) or any(writes_by_api(args, command) for args in GH_API.findall(text))
-        for text in flatten(command))
+    if CHANGES.search(command) or any(CHANGES.search(text) for text in flatten(command)):
+        return True
+    # ヒアドキュメントやコメントの ' で引用の対応がずれないよう、gh api から後ろだけを見る
+    for m in re.finditer(r"\bgh\s+api\b", command):
+        args = GH_API.match(next(flatten(command[m.start():m.start() + 20000]))).group(1)
+        if writes_by_api(args, command):
+            return True
+    return False
 
 
 def should_refresh(event):
