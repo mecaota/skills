@@ -362,7 +362,11 @@ function turnHeading(turn, label, total, narrowed) {
   button.addEventListener("click", () => {
     if (!folded.delete(turn)) folded.add(turn);
     saveSetting("folded", [...folded]);
+    const top = button.getBoundingClientRect().top;
     render();
+    // 固定中の見出しを畳んでも、その見出しが同じ位置に見えるようにする
+    const next = document.querySelector(`#turn-${turn} button`);
+    if (next) window.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: "instant" });
   });
   const heading = el("h2", "", button,
     !open && narrowed ? el("span", "detail", `条件に合うPRが${total}件あります`) : null);
@@ -474,7 +478,7 @@ function render() {
   $("refresh").setAttribute("aria-disabled", String(busy));   // disabled にすると、フォーカスが外れる
   $("refresh").classList.toggle("loading", busy);
   $("freshness").textContent = busy ? "更新中"
-    : data && data.fetched_at ? `最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
+    : data && data.fetched_at ? `${data.error ? "更新できませんでした・" : ""}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
   const fixes = (prs || []).filter((p) => p.turn === "me").length;
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
@@ -554,6 +558,10 @@ $("hide-dependencies").addEventListener("change", (event) => {
   render();
 });
 window.addEventListener("resize", markScrollable);
+// まとまりの見出しを、上部の固定部分のすぐ下に付けるため
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--pinned-height", `${$("pinned").getBoundingClientRect().height}px`);
+}).observe($("pinned"), { box: "border-box" });
 $("search").addEventListener("input", render);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(false); });
 poll(false);
