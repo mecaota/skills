@@ -596,17 +596,27 @@ class Http(unittest.TestCase):
         snap = {"prs": [pr], "problems": [], "fetched_at": 1, "error": None, "refreshing": False}
         with mock.patch.object(d.CACHE, "snapshot", return_value=snap), \
                 mock.patch.object(d, "load_sessions", return_value=[session(prs=[entry(own=True)])]):
-            status, body = self.req("GET", "/api/prs")
+            status, body = self.req("GET", "/api/prs", {"X-PR-Dashboard": "1"})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["prs"][0]["sessions"],
                          [{"id": "local_a-1", "title": "s", "archived": False}])
+
+    def test_api_needs_header(self):
+        """別サイトのページからは、再取得を起こせず、データも得られない。"""
+        with mock.patch.object(d.CACHE, "snapshot") as snapshot:
+            for path in ("/api/prs", "/api/prs?force=1"):
+                status, body = self.req("GET", path)
+                # prs などは、まだデータのない 0.1.0 の画面が止まらないための値
+                self.assertEqual((status, json.loads(body)), (200, {
+                    "version": d.VERSION, "prs": None, "problems": [], "error": None}))
+            snapshot.assert_not_called()
 
     def test_broken_surrogate_in_title(self):
         snap = {"prs": [own(node())]}
         bad = session(title="x\ud83d", prs=[entry(own=True)])
         with mock.patch.object(d.CACHE, "snapshot", return_value=snap), \
                 mock.patch.object(d, "load_sessions", return_value=[bad]):
-            self.assertEqual(self.req("GET", "/api/prs")[0], 200)
+            self.assertEqual(self.req("GET", "/api/prs", {"X-PR-Dashboard": "1"})[0], 200)
 
     def test_archived_session_is_not_opened(self):
         with mock.patch.object(d, "load_sessions", return_value=[session(isArchived=True)]), \

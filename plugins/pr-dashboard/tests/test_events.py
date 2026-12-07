@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""GitHub のイベントとの連動(hook.py、notifications.py、再取得)のテスト。"""
+import contextlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, ROOT)
+import hook  # noqa: E402
+import notifications as n  # noqa: E402
+import pr_dashboard as d  # noqa: E402
+
+
+def bash(command, event="PostToolUse"):
+    return {"hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command}}
+
+
+class HookFilter(unittest.TestCase):
+    def test_changes(self):
+        for command in ("git push", "git -C /a/b push -u origin x", "cd a && git push",
+                        "git add . && git commit -m x && git push 2>&1 | tail -1",
+                        "git \\\n push",
+                        "gh pr create --draft", "gh pr edit 1 --add-reviewer a", "gh pr merge",
+                        "gh -R o/r pr ready 1", "gh pr review 1 --approve", "gh run rerun 1",
+                        "gh api -X POST repos/o/r/pulls/1/comments",
+                        "gh api repos/o/r/pulls/1 --method=PATCH",
+                        "gh api repos/o/r/issues/1/comments -f body=x",
+                        "gh api repos/o/r/issues/1/comments -fbody=x",
+                        "gh api repos/o/r/pulls -F draft=true", "gh api x --field a=b",
+                        "gh api x --raw-field=a=b", "gh api x --input - <<'E'\n{}\nE",
+                        "gh api 'repos/o/r/x?a=1&b=2' -X POST", "gh api \"x?a=1&b=2\" -XDELETE",
+                        "gh api graphql -f query='\nmutation { x }'"):
+            self.assertTrue(hook.should_refresh(bash(command)), command)
+            self.assertTrue(hook.should_refresh(bash(command, "PostToolUseFailure")), command)
+
+    def test_other_commands(self):
+        for command in ("git status", "git pull", "git stash list; echo push", "gh pr view 1",
+                        "gh pr list", "gh pr checks", "gh run watch", "gh api repos/o/r/pulls",
+                        "gh api graphql -f query='query { x }'", "ls", ""):
+            self.assertFalse(hook.should_refresh(bash(command)), command)
+
+    def test_prompt(self):
+        def prompt(text):
+            return hook.should_refresh({"hook_event_name": "UserPromptSubmit", "prompt": text})
+        self.assertTrue(prompt('<ci-monitor-event>"Auto-fix pull requests" detected'))
+        self.assertFalse(prompt("<ci-monitor-event> とは何ですか".join(["これ: ", ""])))
+        self.assertFalse(prompt("git push して"))
+
+    def test_mcp(self):
+        self.assertTrue(hook.should_refresh({
+            "hook_event_name": "PostToolUse", "tool_name": "mcp__x__create_pull_request"}))
+        self.assertFalse(hook.should_refresh({"hook_event_name": "PreToolUse",
+                                              "tool_name": "mcp__x__create_pull_request"}))
+
+
+class HookProcess(unittest.TestCase):
+    def run_hook(self, stdin, port="1"):
+        started = time.monotonic()
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "hook.py")], input=stdin,
+                           capture_output=True, env=dict(os.environ, PR_DASH_PORT=port))
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+        return time.monotonic() - started
+
+    def test_always_silent(self):
+        push = json.dumps(bash("git push")).encode()
+        for stdin in (push, b"", b"{", b"[]", b"null", b"{}", b"\xff", json.dumps(bash(None)).encode()):
+            self.run_hook(stdin)
+        for port in ("x", "99999", "-1"):
+            self.run_hook(push, port)
+
+    def serve(self, reply):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        got = []
+
+        def accept():
+            with contextlib.suppress(OSError):
+                conn, _ = server.accept()
+                got.append(conn.recv(65536))
+                if reply:
+                    conn.sendall(reply)
+                    conn.close()
+                else:
+                    got.append(conn)   # 応答しないまま、つないでおく
+        thread = threading.Thread(target=accept, daemon=True)
+        thread.start()
+        return str(server.getsockname()[1]), got, thread
+
+    def test_sends_no_content(self):
+        port, got, thread = self.serve(b"HTTP/1.1 404 x\r\nContent-Length: 0\r\n\r\n")
+        self.run_hook(json.dumps(bash("git push origin SECRET")).encode(), port)
+        thread.join(5)
+        self.assertTrue(got[0].startswith(b"POST /api/refresh HTTP/1.1\r\n"))
+        self.assertTrue(got[0].endswith(b"\r\n\r\n"))
+        self.assertNotIn(b"SECRET", got[0])
+
+    def test_unresponsive_server(self):
+        port, got, _ = self.serve(None)
+        self.assertLess(self.run_hook(json.dumps(bash("git push")).encode(), port), 3)
+        got[1].close()
+
+
+class HooksJson(unittest.TestCase):
+    def test_shell_form(self):
+        """args を知らない版の Claude Code でも、フックが余計な出力をしないようにする。"""
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        handlers = [h for groups in hooks.values() for g in groups for h in g["hooks"]]
+        self.assertFalse([h for h in handlers if "args" in h])
+        commands = [h["command"] for h in handlers if "hook.py" in h["command"]]
+        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 6)
+        p = subprocess.run(["/bin/sh", "-c", commands[0]], input=b"{}", capture_output=True,
+                           env=dict(os.environ, CLAUDE_PLUGIN_ROOT=ROOT))
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+
+    def test_async(self):
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        for event, groups in hooks.items():
+            for group in groups:
+                for handler in group["hooks"]:
+                    self.assertIs(handler["async"], True, event)
+
+
+class Poke(unittest.TestCase):
+    def setUp(self):
+        for key, value in (("POKE_MIN_SEC", 0.05), ("POKE_AGAIN_SEC", 0.3)):
+            patch = mock.patch.object(d, key, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.running = self.most = self.count = 0
+        self.gate = threading.Event()
+        self.gate.set()
+        self.cache = d.PrCache(self.fetch)
+
+    def fetch(self):
+        self.running += 1
+        self.most = max(self.most, self.running)
+        self.gate.wait(5)
+        self.running -= 1
+        self.count += 1
+        return {}, {"author": "offline"}
+
+    def idle(self):
+        for _ in range(500):
+            with self.cache._lock:
+                if not self.cache._poking and not self.cache._running:
+                    return
+            time.sleep(0.01)
+        self.fail("取得が終わらない")
+
+    def test_twice(self):
+        self.cache.poke()
+        self.idle()
+        self.assertEqual(self.count, 2)   # すぐ1回と、反映を待って1回
+
+    def test_burst(self):
+        for _ in range(50):
+            self.cache.poke()
+        self.idle()
+        self.assertLessEqual(self.count, 3)
+        self.assertEqual(self.most, 1)
+
+    def test_during_fetch(self):
+        self.gate.clear()
+        self.cache.snapshot()   # 画面からの取得の最中
+        self.cache.poke()
+        time.sleep(0.05)
+        self.assertEqual(self.most, 1)
+        self.gate.set()
+        self.idle()
+        self.assertEqual(self.most, 1)
+        self.assertGreaterEqual(self.count, 2)   # 知らせのあとに、取得し直している
+
+    def test_again_after_idle(self):
+        self.cache.poke()
+        self.idle()
+        self.cache.poke()
+        self.idle()
+        self.assertEqual(self.count, 4)
+
+
+class Endpoint(unittest.TestCase):
+    def test_refresh(self):
+        server = d.Server(("127.0.0.1", 0), d.Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def req(method, **headers):
+            conn = d.http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            self.addCleanup(conn.close)
+            conn.request(method, "/api/refresh",
+                         headers={k.replace("_", "-"): v for k, v in headers.items()})
+            return conn.getresponse().status
+
+        with mock.patch.object(d.CACHE, "poke") as poke:
+            self.assertEqual(req("POST"), 403)
+            self.assertEqual(req("POST", X_PR_Dashboard="1", Host="evil.example"), 403)
+            self.assertEqual(req("GET", X_PR_Dashboard="1"), 404)
+            poke.assert_not_called()
+            self.assertEqual(req("POST", X_PR_Dashboard="1"), 202)
+            poke.assert_called_once_with()
+
+
+def note(id_, minute, reason="review_requested", type_="PullRequest", number=None):
+    number = number or id_
+    return {"id": str(id_), "reason": reason, "updated_at": "2026-01-01T00:%02d:00Z" % minute,
+            "subject": {"type": type_, "title": "t%s" % id_,
+                        "url": "https://api.github.com/repos/o/r/pulls/%s" % number
+                        if type_ == "PullRequest" else None}}
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.answers, self.bots, self.calls = [], set(), []
+
+    def get(self, path, etag):
+        self.calls.append((path, etag))
+        if path == n.PATH:
+            answer = self.answers.pop(0)
+            return answer if isinstance(answer, tuple) else (
+                200, {"etag": "e%d" % len(self.calls), "x-poll-interval": "60"},
+                json.dumps(answer))
+        number = path.rsplit("/", 1)[1]
+        if number == "404":
+            return 404, {}, "{}"
+        kind = "Bot" if number in self.bots else "User"
+        return 200, {}, json.dumps({"user": {"type": kind}})
+
+
+class Watch(unittest.TestCase):
+    def setUp(self):
+        self.gh, self.shown = FakeGitHub(), []
+        self.changed = mock.Mock()
+
+    def watcher(self, **kw):
+        return n.Watcher(self.gh.get, self.changed, lambda *row: self.shown.append(row), **kw)
+
+    def run_polls(self, *answers, **kw):
+        self.gh.answers = list(answers)
+        w = kw.pop("w", None) or self.watcher(**kw)
+        return [w.poll() for _ in answers]
+
+    def titles(self):
+        return [row[2] for row in self.shown]
+
+    def test_existing_is_silent(self):
+        old = [note(i, i) for i in range(1, 40)]
+        self.run_polls(old, old)
+        self.run_polls(old)   # 再起動
+        self.assertEqual(self.shown, [])
+        self.changed.assert_not_called()
+
+    def test_new_thread_once(self):
+        new = [note(2, 5), note(1, 1)]
+        self.run_polls([note(1, 1)], new, new)
+        self.assertEqual(self.shown, [("レビュー担当の PR に動きがあります", "o/r #2", "t2")])
+        self.assertEqual(self.changed.call_count, 1)
+        self.run_polls(new)   # 再起動
+        self.assertEqual(len(self.shown), 1)
+
+    def test_updated_thread(self):
+        self.run_polls([note(1, 1, "author")], [note(1, 9, "author")])
+        self.assertEqual(self.titles(), ["t1"])
+
+    def test_first_after_empty(self):
+        self.run_polls([], [note(1, 1)])
+        self.assertEqual(self.titles(), ["t1"])
+
+    def test_old_thread_surfaces(self):
+        """既読にした通知が消えて、古い通知が1ページ目に上がってきても、新着ではない。"""
+        self.run_polls([note(2, 30)], [note(1, 1)])
+        self.assertEqual(self.shown, [])
+
+    def test_late_arrival(self):
+        self.run_polls([note(2, 30)], [note(2, 30), note(3, 28)])
+        self.assertEqual(self.titles(), ["t3"])
+
+    def test_bots_are_not_shown(self):
+        self.gh.bots = {"2", "3"}
+        self.run_polls([note(1, 1)], [note(2, 5), note(3, 5), note(4, 5, "assign")])
+        self.assertEqual(self.titles(), ["t4"])
+        self.assertEqual(self.changed.call_count, 1)
+
+    def test_bot_check_is_cached(self):
+        self.gh.bots = {"1"}
+        self.run_polls([], [note(1, 1)], [note(1, 2)])
+        self.assertEqual([p for p, _ in self.gh.calls].count("repos/o/r/pulls/1"), 1)
+
+    def test_unknown_author_is_shown(self):
+        self.run_polls([], [note(1, 1, number=404)])
+        self.assertEqual(self.titles(), ["t1"])
+
+    def test_bot_check_stops_after_failure(self):
+        w = self.watcher()
+        self.run_polls([], [note(1, 1, number=404), note(2, 2), note(3, 3)], w=w)
+        self.assertEqual([p for p, _ in self.gh.calls if p != n.PATH], ["repos/o/r/pulls/404"])
+        self.assertEqual(self.titles(), ["t1", "t2", "t3"])
+        self.gh.bots = {"2"}   # 次の回では、また問い合わせる
+        self.run_polls([note(2, 9)], w=w)
+        self.assertEqual(self.gh.calls[-1][0], "repos/o/r/pulls/2")
+        self.assertEqual(len(self.shown), 3)
+
+    def test_many_are_summarized(self):
+        self.run_polls([], [note(i, i) for i in range(1, 6)])
+        self.assertEqual(self.shown, [("5 件の PR に動きがあります", "",
+                                       "o/r #1、o/r #2、o/r #3、o/r #4、o/r #5")])
+
+    def test_reasons(self):
+        self.run_polls([], [note(1, 1, "subscribed"), note(2, 1, "state_change")])
+        self.assertEqual((self.shown, self.changed.call_count), ([], 1))
+        self.run_polls([], [note(1, 1, "ci_activity", "CheckSuite")])
+        self.assertEqual((self.shown, self.changed.call_count), ([], 2))
+        self.run_polls([], [note(1, 1, "subscribed", "Release"), note(2, 1, "mention", "Issue")])
+        self.assertEqual((self.shown, self.changed.call_count), ([], 2))
+
+    def test_banners_off(self):
+        self.run_polls([], [note(1, 1)], banners=False)
+        self.assertEqual((self.shown, self.changed.call_count), ([], 1))
+        self.assertEqual(len(self.gh.calls), 2)   # bot かどうかも調べない
+
+    def test_etag(self):
+        self.assertEqual(self.run_polls([], (304, {"x-poll-interval": "120"}, ""), []),
+                         [60, 120, 60])
+        self.assertEqual([e for _, e in self.gh.calls], [None, "e1", "e1"])
+
+    def test_offline(self):
+        """起動時にオフラインでも、つながって最初の通知は既存のものとして扱う。"""
+        down = (None, {}, "")
+        self.assertEqual(self.run_polls(down, down, [note(1, 1)]), [60, 60, 60])
+        self.assertEqual(self.shown, [])
+
+    def test_errors_back_off(self):
+        w = self.watcher()
+        self.assertEqual(self.run_polls(*[(500, {}, "")] * 5, w=w), [120, 240, 480, 900, 900])
+        self.assertEqual(self.run_polls([], (502, {}, ""), w=w), [60, 120])
+
+    def test_rate_limit(self):
+        self.assertEqual(self.run_polls((403, {"retry-after": "300"}, "")), [300])
+        reset = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 600)}
+        self.assertAlmostEqual(self.run_polls((403, reset, ""))[0], 600, delta=5)
+        self.assertEqual(self.run_polls((429, {"retry-after": "999999"}, "")), [3600])
+
+    def test_broken_answer_does_not_stop(self):
+        waits = []
+
+        def sleep(sec):
+            waits.append(sec)
+            if len(waits) == 2:
+                raise SystemExit
+        self.gh.answers = [(200, {}, "<html>"), []]
+        with mock.patch.object(n.time, "sleep", sleep), self.assertRaises(SystemExit):
+            self.watcher()._run()
+        self.assertEqual(waits, [900, 60])
+
+
+class Gh(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(n.parse_response(b"HTTP/2.0 304 Not Modified\r\nEtag: \"x\"\r\n\r\n"),
+                         (304, {"etag": '"x"'}, ""))
+        self.assertEqual(n.parse_response(b"HTTP/2.0 200 OK\r\nA: b:c\r\n\r\n[]\n\n[]"),
+                         (200, {"a": "b:c"}, "[]\n\n[]"))
+        for raw in (b"", b"{}", b"\xff"):
+            self.assertIsNone(n.parse_response(raw)[0])
+
+    def test_read_only(self):
+        with mock.patch.object(n.subprocess, "run") as run:
+            run.return_value.stdout = b""
+            n.gh_get("gh", {}, n.PATH, 'W/"x"')
+        self.assertEqual(run.call_args[0][0], [
+            "gh", "api", "-i", "--hostname", "github.com", "--method", "GET",
+            "/notifications?per_page=50", "-H", 'If-None-Match: W/"x"'])
+
+    def test_failures(self):
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("gh", 1)):
+            with mock.patch.object(n.subprocess, "run", side_effect=error):
+                self.assertIsNone(n.gh_get("gh", {}, n.PATH)[0])
+        with mock.patch.object(d, "find_gh", return_value=None):
+            self.assertIsNone(d.gh_get(n.PATH, None)[0])
+
+
+class Banner(unittest.TestCase):
+    EVIL = '-e" & (do shell script "touch /tmp/x") & "'
+
+    def test_arguments(self):
+        with mock.patch.object(n.subprocess, "run") as run:
+            n.show_banner("固定", "o/r #1", self.EVIL + "\n‮\x00" + "x" * 500)
+        args = run.call_args[0][0]
+        self.assertEqual(args[:4], ["/usr/bin/osascript", "-e", n.BANNER_SCRIPT, "固定"])
+        self.assertTrue(args[5].startswith(self.EVIL))
+        self.assertTrue(args[5].isprintable())
+        self.assertEqual(len(args[5]), 120)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS のみ")
+    def test_osascript_takes_it_as_text(self):
+        script = "on run argv\nreturn item 3 of argv\nend run"
+        p = subprocess.run(["/usr/bin/osascript", "-e", script, "固定", "", self.EVIL],
+                           capture_output=True)
+        self.assertEqual(p.stdout.decode().rstrip("\n"), self.EVIL)
+
+    def test_failure_is_ignored(self):
+        for error in (FileNotFoundError(), subprocess.TimeoutExpired("x", 1)):
+            with mock.patch.object(n.subprocess, "run", side_effect=error):
+                n.show_banner("a", "b", "c")
+
+
+if __name__ == "__main__":
+    unittest.main()
