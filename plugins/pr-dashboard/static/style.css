@@ -362,3 +362,6 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 }
 #refresh .spinner, #refresh.loading .idle { display: none; }
 #refresh.loading .spinner { display: block; }
+#notify[aria-checked="false"] .on, #notify[aria-checked="true"] .off { display: none; }
+#notify[aria-checked="true"] { background: var(--button-default-bgColor-selected); border-color: var(--control-borderColor-selected); }
+#notify[aria-checked="true"] > svg { color: var(--fgColor-accent); }

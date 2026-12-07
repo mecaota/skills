@@ -732,6 +732,7 @@ STATIC = {
     "/style.css": (_read("static", "style.css"), "text/css; charset=utf-8"),
 }
 CACHE = PrCache()
+ALERTS = notifications.Alerts()
 
 
 def open_session(session_id):
@@ -788,6 +789,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "application/json; charset=utf-8")
             data = CACHE.snapshot(force=parts.query == "force=1")
             data["version"] = VERSION
+            data["alerts"] = ALERTS.list()
             if data["prs"] is not None:
                 sessions = load_sessions()
                 data["prs"] = [dict(pr, sessions=sessions_for(pr, sessions))
@@ -898,8 +900,7 @@ def main(argv):
     except OSError as e:
         print("ポート %d で待ち受けられません: %s" % (PORT, e.strerror), file=sys.stderr)
         return 1
-    notifications.Watcher(gh_get, CACHE.poke,
-                          banners=os.environ.get("PR_DASH_NOTIFY") != "0").start()
+    notifications.Watcher(gh_get, CACHE.poke, ALERTS.add).start()
     if "--open" in argv:
         threading.Thread(target=open_window, daemon=True).start()
     try:

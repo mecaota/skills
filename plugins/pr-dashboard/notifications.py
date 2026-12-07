@@ -2,6 +2,7 @@
 
 通知は読むだけで、既読にはしない。
 """
+import collections
 import datetime
 import json
 import re
@@ -13,7 +14,8 @@ POLL_SEC = 60            # X-Poll-Interval がないときの間隔。これよ�
 MAX_BACKOFF_SEC = 900
 MAX_WAIT_SEC = 3600      # レート制限の解除を待つ上限
 GRACE_SEC = 300          # 通知が前後して届いても拾えるようにする幅
-MAX_BANNERS = 3          # 一度に出す macOS の通知。これより多ければ1枚にまとめる
+MAX_BANNERS = 3          # 一度に出す通知。これより多ければ1つにまとめる
+MAX_ALERTS = 20          # 画面に渡すために持っておく通知
 GH_TIMEOUT_SEC = 40
 PATH = "/notifications?per_page=50"   # ETag が変わらないよう、いつも同じ URL で読む
 
@@ -27,13 +29,7 @@ LABELS = {
     "mention": "メンションされた PR に動きがあります",
     "team_mention": "チームがメンションされた PR に動きがあります",
 }
-PR_URL_RE = re.compile(r"https://api\.github\.com/(repos/([\w.-]+/[\w.-]+)/pulls/(\d+))")
-
-# 外部から来る文字列は、スクリプトに連結せず引数で渡す。
-# 1番目は固定の文言にする(「-」で始まると、osascript のオプションと解釈されるため)
-BANNER_SCRIPT = """on run argv
-display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv)
-end run"""
+PR_URL_RE = re.compile(r"https://api\.github\.com/(repos/([\w.-]+/[\w.-]+)/pulls/(\d+))", re.ASCII)
 
 
 def clean(text):
@@ -41,13 +37,28 @@ def clean(text):
     return "".join(c if c.isprintable() else " " for c in text)[:120]
 
 
-def show_banner(title, subtitle, body):
-    try:
-        subprocess.run(["/usr/bin/osascript", "-e", BANNER_SCRIPT,
-                        clean(title), clean(subtitle), clean(body)],
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        pass
+class Alerts:
+    """画面に出してもらう通知を、新しいものだけ持つ。
+
+    id は作った時刻(ミリ秒)で、必ず増える。画面は、どこまで出したかをこれで覚えるので、
+    サーバーが再起動して一覧が空になっても、同じ番号を使い回すことはない。
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items = collections.deque(maxlen=MAX_ALERTS)
+
+    def add(self, title, where, text, url):
+        """url は、クリックで開く PR。None なら、ダッシュボードを前面に出す。"""
+        with self._lock:
+            last = self._items[-1]["id"] if self._items else 0
+            self._items.append({"id": max(int(time.time() * 1000), last + 1), "title": title,
+                                "body": clean(where) + "\n" + clean(text) if where else clean(text),
+                                "url": url})
+
+    def list(self):
+        with self._lock:
+            return list(self._items)
 
 
 def parse_response(raw):
@@ -92,11 +103,10 @@ class Watcher:
     保存しなくても、再起動で同じ通知を出すことはない。
     """
 
-    def __init__(self, get, on_change, banner=show_banner, banners=True):
+    def __init__(self, get, on_change, banner):
         self._get = get
         self._on_change = on_change
         self._banner = banner
-        self._banners = banners
         self._etag = None
         self._seen = None      # {スレッドの id: 更新日時}
         self._newest = datetime.datetime.min
@@ -156,18 +166,17 @@ class Watcher:
         # CheckSuite は、自分が動かした CI の完了
         if any(i["subject"]["type"] in ("PullRequest", "CheckSuite") for i in fresh):
             self._on_change()
-        if not self._banners:
-            return
         rows = []
         self._asking = True
         for item in fresh:
             m = PR_URL_RE.fullmatch(item["subject"].get("url") or "")
             label = LABELS.get(item["reason"])
             if m and label and not self._is_bot(m.group(1)):
-                rows.append((label, "%s #%s" % m.group(2, 3), item["subject"]["title"]))
+                rows.append((label, "%s #%s" % m.group(2, 3), item["subject"]["title"],
+                             "https://github.com/%s/pull/%s" % m.group(2, 3)))
         if len(rows) > MAX_BANNERS:
             rows = [("%d 件の PR に動きがあります" % len(rows), "",
-                     "、".join(where for _, where, _ in rows))]
+                     "、".join(row[1] for row in rows), None)]
         for row in rows:
             self._banner(*row)
 

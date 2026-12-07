@@ -160,10 +160,15 @@ let filter = "all";
 const expanded = new Set();   // 全件を表示している区分
 const folded = new Set(loadSetting("folded", Array.isArray, []));   // 畳んでいるまとまり(TURNS のキー)
 let owner = loadSetting("owner", (v) => typeof v === "string", "");   // 空なら、すべて
-let hideDependencies = loadSetting("hide-dependencies", (v) => typeof v === "boolean", true);
+const isBoolean = (v) => typeof v === "boolean";
+let hideDependencies = loadSetting("hide-dependencies", isBoolean, true);
 let lastBoard = "";
 let connectionLost = false;
 let actionError = "";
+let notify = loadSetting("notify", isBoolean, false);
+let notifyTried = false;   // この画面で、通知をオンにしようとしたか
+let alertsSeen = 0;        // localStorage が使えないときも、同じ通知を繰り返さないため
+const openedAt = Date.now();
 const $ = (id) => document.getElementById(id);
 
 function el(tag, cls, ...children) {
@@ -454,6 +459,9 @@ function render() {
   const notices = [];
   if (connectionLost) notices.push("ダッシュボードのサーバーが止まっています。新しいClaudeセッションを開くと起動します。");
   if (actionError) notices.push(actionError);
+  const blocked = notifyTried ? notifyProblem(permission(), location.origin) : "";
+  if (blocked) notices.push(blocked);
+  $("notify").setAttribute("aria-checked", String(notifying()));
   if (data && data.error && prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。解決したら「更新」を押してください。`);
   if (data) {
     let failed = false;
@@ -512,6 +520,46 @@ function markScrollable() {
   }
 }
 
+const permission = () => ("Notification" in window ? Notification.permission : "unsupported");
+const notifying = () => notify && permission() === "granted";
+
+async function toggleNotify() {
+  const turnOn = !notifying();
+  const warned = notifyTried && permission() !== "granted";
+  if (turnOn && permission() !== "unsupported") await Notification.requestPermission();
+  notify = turnOn && permission() === "granted";
+  notifyTried = turnOn && !warned;   // 警告が出ているときに押したら、警告を消す
+  saveSetting("notify", notify);
+  render();
+  // ボタンは固定されているが、理由を出す帯は固定されていない
+  if (notifyTried && !notify) $("notice").scrollIntoView({ block: "center" });
+}
+
+function showAlert({ id, title, body, url }) {
+  const alert = new Notification(title, { body, tag: `pr-dashboard-${id}` });
+  alert.onclick = (event) => {
+    event.preventDefault();
+    alert.close();
+    if (url) window.open(url, "_blank", "noopener");
+    else window.focus();
+  };
+}
+
+// 画面が複数開いていても、どれか1つだけが出すよう、出し終えた id を共有する。
+// オフの間に届いた通知も、出し終えたことにする(オンにしたときに、まとめて出さないため)
+async function announce(alerts) {
+  // ロックを持つ画面が凍結していたら、あきらめて次の機会に出す
+  const signal = AbortSignal.timeout(3000);
+  await navigator.locks.request("pr-dashboard.alerts", { signal }, () => {
+    const seen = Math.max(alertsSeen, loadSetting("alerts-seen", Number.isFinite, 0));
+    const fresh = freshAlerts(alerts, seen, openedAt, Date.now());
+    if (!fresh.length) return;
+    alertsSeen = fresh[fresh.length - 1].id;
+    saveSetting("alerts-seen", alertsSeen);
+    if (notifying()) fresh.forEach(showAlert);
+  });
+}
+
 async function load(force) {
   try {
     const res = await fetch(force ? "/api/prs?force=1" : "/api/prs",
@@ -519,6 +567,7 @@ async function load(force) {
     if (!res.ok) throw new Error(String(res.status));
     const next = await res.json();
     if (data && data.version !== next.version) return location.reload();   // 新しい版に替わった
+    await announce(next.alerts || []).catch(() => {});   // 通知を出せなくても、一覧は動かす
     data = next;
     connectionLost = false;
   } catch {
@@ -549,6 +598,12 @@ async function openSession(id) {
 
 $("refresh").addEventListener("click", () => {
   if ($("refresh").getAttribute("aria-disabled") !== "true") poll(true);
+});
+$("notify").addEventListener("click", toggleNotify);
+window.addEventListener("storage", (event) => {   // 別の画面で切り替えた
+  if (event.key !== "pr-dashboard.notify") return;
+  notify = loadSetting("notify", isBoolean, false);
+  render();
 });
 $("owner").addEventListener("change", (event) => {
   owner = event.target.value;

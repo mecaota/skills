@@ -260,12 +260,12 @@ class Watch(unittest.TestCase):
         self.gh, self.shown = FakeGitHub(), []
         self.changed = mock.Mock()
 
-    def watcher(self, **kw):
-        return n.Watcher(self.gh.get, self.changed, lambda *row: self.shown.append(row), **kw)
+    def watcher(self):
+        return n.Watcher(self.gh.get, self.changed, lambda *row: self.shown.append(row))
 
-    def run_polls(self, *answers, **kw):
+    def run_polls(self, *answers, w=None):
         self.gh.answers = list(answers)
-        w = kw.pop("w", None) or self.watcher(**kw)
+        w = w or self.watcher()
         return [w.poll() for _ in answers]
 
     def titles(self):
@@ -281,7 +281,8 @@ class Watch(unittest.TestCase):
     def test_new_thread_once(self):
         new = [note(2, 5), note(1, 1)]
         self.run_polls([note(1, 1)], new, new)
-        self.assertEqual(self.shown, [("レビュー担当の PR に動きがあります", "o/r #2", "t2")])
+        self.assertEqual(self.shown, [("レビュー担当の PR に動きがあります", "o/r #2", "t2",
+                                       "https://github.com/o/r/pull/2")])
         self.assertEqual(self.changed.call_count, 1)
         self.run_polls(new)   # 再起動
         self.assertEqual(len(self.shown), 1)
@@ -331,7 +332,16 @@ class Watch(unittest.TestCase):
     def test_many_are_summarized(self):
         self.run_polls([], [note(i, i) for i in range(1, 6)])
         self.assertEqual(self.shown, [("5 件の PR に動きがあります", "",
-                                       "o/r #1、o/r #2、o/r #3、o/r #4、o/r #5")])
+                                       "o/r #1、o/r #2、o/r #3、o/r #4、o/r #5", None)])
+
+    def test_url_must_be_a_pull_request(self):
+        api = "https://api.github.com/repos/"
+        for url in ("https://evil.example/repos/o/r/pulls/2", api + "o/r/pulls/2/x",
+                    api + "o/r?/pulls/2", api + "あ/r/pulls/2"):
+            bad = note(2, 5)
+            bad["subject"]["url"] = url
+            self.run_polls([], [bad])
+        self.assertEqual(self.shown, [])
 
     def test_reasons(self):
         self.run_polls([], [note(1, 1, "subscribed"), note(2, 1, "state_change")])
@@ -340,11 +350,6 @@ class Watch(unittest.TestCase):
         self.assertEqual((self.shown, self.changed.call_count), ([], 2))
         self.run_polls([], [note(1, 1, "subscribed", "Release"), note(2, 1, "mention", "Issue")])
         self.assertEqual((self.shown, self.changed.call_count), ([], 2))
-
-    def test_banners_off(self):
-        self.run_polls([], [note(1, 1)], banners=False)
-        self.assertEqual((self.shown, self.changed.call_count), ([], 1))
-        self.assertEqual(len(self.gh.calls), 2)   # bot かどうかも調べない
 
     def test_etag(self):
         self.assertEqual(self.run_polls([], (304, {"x-poll-interval": "120"}, ""), []),
@@ -406,29 +411,35 @@ class Gh(unittest.TestCase):
             self.assertIsNone(d.gh_get(n.PATH, None)[0])
 
 
-class Banner(unittest.TestCase):
-    EVIL = '-e" & (do shell script "touch /tmp/x") & "'
+class Alerts(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/1"
 
-    def test_arguments(self):
-        with mock.patch.object(n.subprocess, "run") as run:
-            n.show_banner("固定", "o/r #1", self.EVIL + "\n‮\x00" + "x" * 500)
-        args = run.call_args[0][0]
-        self.assertEqual(args[:4], ["/usr/bin/osascript", "-e", n.BANNER_SCRIPT, "固定"])
-        self.assertTrue(args[5].startswith(self.EVIL))
-        self.assertTrue(args[5].isprintable())
-        self.assertEqual(len(args[5]), 120)
+    def test_contents(self):
+        alerts = n.Alerts()
+        alerts.add("固定", "o/r #1", "<b>\n‮\x00" + "x" * 500, self.URL)
+        alerts.add("まとめ", "", "o/r #1", None)
+        one, many = alerts.list()
+        self.assertEqual((one["title"], one["url"]), ("固定", self.URL))
+        where, text = one["body"].split("\n")
+        self.assertEqual((where, text[:3], len(text)), ("o/r #1", "<b>", 120))
+        self.assertTrue(text.isprintable())
+        self.assertEqual((many["body"], many["url"]), ("o/r #1", None))
 
-    @unittest.skipUnless(sys.platform == "darwin", "macOS のみ")
-    def test_osascript_takes_it_as_text(self):
-        script = "on run argv\nreturn item 3 of argv\nend run"
-        p = subprocess.run(["/usr/bin/osascript", "-e", script, "固定", "", self.EVIL],
-                           capture_output=True)
-        self.assertEqual(p.stdout.decode().rstrip("\n"), self.EVIL)
+    def test_ids(self):
+        """id は時刻で、同じ時刻や、時計が戻ったときも増える。"""
+        alerts = n.Alerts()
+        for now in (100, 100, 50, 200):
+            with mock.patch.object(n.time, "time", return_value=now):
+                alerts.add("t", "", "x", None)
+        self.assertEqual([a["id"] for a in alerts.list()], [100000, 100001, 100002, 200000])
 
-    def test_failure_is_ignored(self):
-        for error in (FileNotFoundError(), subprocess.TimeoutExpired("x", 1)):
-            with mock.patch.object(n.subprocess, "run", side_effect=error):
-                n.show_banner("a", "b", "c")
+    def test_only_recent(self):
+        alerts = n.Alerts()
+        for i in range(n.MAX_ALERTS + 5):
+            alerts.add(str(i), "", "x", None)
+        self.assertEqual([a["title"] for a in alerts.list()][::n.MAX_ALERTS - 1],
+                         ["5", str(n.MAX_ALERTS + 4)])
+
 
 
 if __name__ == "__main__":

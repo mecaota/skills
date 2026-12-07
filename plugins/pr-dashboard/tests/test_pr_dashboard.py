@@ -651,11 +651,15 @@ class Http(unittest.TestCase):
 
     def test_api(self):
         pr = own(node())
+        alerts = d.notifications.Alerts()
+        alerts.add("通知", "o/r #1", "t", pr["url"])
         snap = {"prs": [pr], "problems": [], "fetched_at": 1, "error": None, "refreshing": False}
         with mock.patch.object(d.CACHE, "snapshot", return_value=snap), \
+                mock.patch.object(d, "ALERTS", alerts), \
                 mock.patch.object(d, "load_sessions", return_value=[session(prs=[entry(own=True)])]):
             status, body = self.req("GET", "/api/prs", {"X-PR-Dashboard": "1"})
         self.assertEqual(status, 200)
+        self.assertEqual([a["title"] for a in json.loads(body)["alerts"]], ["通知"])
         self.assertEqual(json.loads(body)["prs"][0]["sessions"],
                          [{"id": "local_a-1", "title": "s", "archived": False}])
 

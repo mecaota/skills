@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code 向けに、使い勝手の良くなったスキルを集めたマーケットプレイスです。",
-    "version": "0.10.0"
+    "version": "0.11.0"
   },
   "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
   "plugins": [
@@ -68,7 +68,7 @@
       "name": "pr-dashboard",
       "source": "./plugins/pr-dashboard",
       "description": "自分が作成・レビュー・担当する open の PR を、レビュー状態・CI・コメント数・対応する Claude セッションへのリンクとともに一覧するローカルダッシュボードです。",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "category": "productivity",
       "keywords": [
         "dashboard",
