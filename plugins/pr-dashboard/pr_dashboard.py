@@ -29,6 +29,7 @@ SESSIONS_DIR = os.environ.get("PR_DASH_SESSIONS_DIR") or os.path.join(
     HOME, "Library", "Application Support", "Claude", "claude-code-sessions")
 STALE_DAYS = 30       # これより長く更新がない PR は、一覧の最後に回す
 POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
+BACK_MIN_SEC = 30     # 画面に戻ったときに、前回の取得からこれだけたっていれば取得する
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
 PAGE_SIZE = 50
@@ -302,8 +303,12 @@ def normalize_pr(node, viewer, found):
         "ci": ci_status(node),
         "conflict": node.get("mergeable") == "CONFLICTING",
     }
-    pr["problem"] = needs_fix(pr)
-    pr["lane"] = lane(pr)
+    return classify(pr)
+
+
+def classify(pr):
+    """次に動く人を決める。最後の更新からの日数でも変わるので、画面に渡すたびに決め直す。"""
+    pr = dict(pr, problem=needs_fix(pr), lane=lane(pr))
     pr["turn"] = TURNS[pr["lane"]]
     pr["tones"] = tones(pr)
     return pr
@@ -483,21 +488,24 @@ class PrCache:
         self._fetched_at = None
         self._error = None
 
-    def snapshot(self, force=False):
-        """今の結果を返す。GitHub を読むのは、起動後の最初の表示と、更新ボタン(force)だけ。
+    def snapshot(self, force=False, back=False):
+        """今の結果を返す。GitHub を読むのは、起動後の最初の表示、更新ボタン(force)、
+        画面に戻ってきたとき(back)だけ。back では、取得したばかりなら読まない。
 
         失敗しても自動ではやり直さない。画面に理由を出し、更新ボタンに任せる。
         """
         with self._lock:
             # 画面を開く前にイベントで取得していても、古いことがあるので、最初の表示では取得する
-            wanted = force or not self._shown
+            wanted = force or not self._shown or (back and (
+                self._tried_at is None or time.monotonic() - self._tried_at >= BACK_MIN_SEC))
             self._shown = True
             if force and self._running:
                 self._redo = True   # 押す前に始まった取得には、最新の変化が入っていないことがある
             elif wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
-            return {"prs": self._prs, "problems": self._problems,
+            prs = None if self._prs is None else [classify(pr) for pr in self._prs]
+            return {"prs": prs, "problems": self._problems,
                     "fetched_at": self._fetched_at, "error": self._error,
                     "refreshing": self._running}
 
@@ -787,7 +795,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"version": VERSION, "prs": None,
                                                    "problems": [], "error": None}),
                                   "application/json; charset=utf-8")
-            data = CACHE.snapshot(force=parts.query == "force=1")
+            data = CACHE.snapshot(force=parts.query == "force=1",
+                                  back=parts.query == "back=1")
             data["version"] = VERSION
             data["alerts"] = ALERTS.list()
             if data["prs"] is not None:

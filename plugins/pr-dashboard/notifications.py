@@ -29,6 +29,9 @@ LABELS = {
     "mention": "メンションされた PR に動きがあります",
     "team_mention": "チームがメンションされた PR に動きがあります",
 }
+UNRELATED = {"Issue", "Release", "Discussion", "Commit", "RepositoryInvitation",
+             "RepositoryVulnerabilityAlert", "RepositoryDependabotAlertsThread",
+             "RepositoryAdvisory"}
 PR_URL_RE = re.compile(r"https://api\.github\.com/(repos/([\w.-]+/[\w.-]+)/pulls/(\d+))", re.ASCII)
 
 
@@ -163,8 +166,9 @@ class Watcher:
         return fresh
 
     def _announce(self, fresh):
-        # CheckSuite は、自分が動かした CI の完了
-        if any(i["subject"]["type"] in ("PullRequest", "CheckSuite") for i in fresh):
+        # PullRequest や CheckSuite(CI の完了)など。種類の一覧は公開されていないので、
+        # PR と関係がないとわかるもの以外は、すべて一覧に反映する
+        if any(i["subject"]["type"] not in UNRELATED for i in fresh):
             self._on_change()
         rows = []
         self._asking = True

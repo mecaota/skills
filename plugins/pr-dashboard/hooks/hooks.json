@@ -20,18 +20,28 @@
             "type": "command",
             "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
-            "if": "Bash(git *)"
+            "if": "Bash(*git *)"
           },
           {
             "type": "command",
             "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
-            "if": "Bash(gh *)"
+            "if": "Bash(*gh *)"
           }
         ]
       },
       {
-        "matcher": "^mcp__.*__(create_pull_request|create_pull_request_with_copilot|update_pull_request|update_pull_request_branch|merge_pull_request|pull_request_review_write|request_copilot_review|add_reply_to_pull_request_comment|push_files|create_or_update_file|delete_file)$",
+        "matcher": "^(?:Monitor|mcp__.*__(?:run_in_terminal|start_process))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*__(?:create_pull_request|create_pull_request_with_copilot|update_pull_request(?:_(?:branch|body|title|state|draft_state))?|merge_pull_request|enable_pull_request_auto_merge|set_auto_merge|request_copilot_review|request_pull_request_reviewers|pull_request_review_write|create_pull_request_review|submit_pending_pull_request_review|delete_pending_pull_request_review|add_pull_request_review_comment|add_reply_to_pull_request_comment|resolve_review_thread|unresolve_review_thread|issue_write|update_issue(?:_(?:assignees|labels|state|comment))?|add_issue_comment|label_write|actions_run_trigger|push_files|create_or_update_file|delete_file)$",
         "hooks": [
           {
             "type": "command",
@@ -49,13 +59,33 @@
             "type": "command",
             "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
-            "if": "Bash(git *)"
+            "if": "Bash(*git *)"
           },
           {
             "type": "command",
             "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
-            "if": "Bash(gh *)"
+            "if": "Bash(*gh *)"
+          }
+        ]
+      },
+      {
+        "matcher": "^(?:Monitor|mcp__.*__(?:run_in_terminal|start_process))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*__(?:create_pull_request|create_pull_request_with_copilot|update_pull_request(?:_(?:branch|body|title|state|draft_state))?|merge_pull_request|enable_pull_request_auto_merge|set_auto_merge|request_copilot_review|request_pull_request_reviewers|pull_request_review_write|create_pull_request_review|submit_pending_pull_request_review|delete_pending_pull_request_review|add_pull_request_review_comment|add_reply_to_pull_request_comment|resolve_review_thread|unresolve_review_thread|issue_write|update_issue(?:_(?:assignees|labels|state|comment))?|add_issue_comment|label_write|actions_run_trigger|push_files|create_or_update_file|delete_file)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
+            "async": true
           }
         ]
       }
