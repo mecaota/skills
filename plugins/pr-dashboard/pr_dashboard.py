@@ -19,6 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import notifications
+
 HOME = os.path.expanduser("~")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("PR_DASH_PORT") or "8788")
@@ -28,6 +30,8 @@ SESSIONS_DIR = os.environ.get("PR_DASH_SESSIONS_DIR") or os.path.join(
 STALE_DAYS = 30       # これより長く更新がない PR は、一覧の最後に回す
 REFRESH_SEC = 60      # 画面が開いている間、GitHub を読み直す間隔
 MIN_REFRESH_SEC = 5   # 手動更新の最短間隔
+POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
+POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
 PAGE_SIZE = 50
 MAX_PAGES = 20        # GitHub の検索が返す上限(1000件)に合わせる
@@ -352,6 +356,15 @@ def find_gh():
     return None
 
 
+def gh_env():
+    return dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1", GH_NO_UPDATE_NOTIFIER="1")
+
+
+def gh_get(path, etag):
+    gh = find_gh()
+    return notifications.gh_get(gh, gh_env(), path, etag) if gh else (None, {}, "")
+
+
 def classify_gh_error(code, stderr):
     """gh の失敗を分類する。stderr は判定だけに使い、画面やログには出さない。"""
     text = stderr.lower()
@@ -373,11 +386,9 @@ def run_gh_query(terms, cursor):
            "-f", "q=is:pr is:open sort:updated-desc " + terms]
     if cursor:
         cmd += ["-f", "endCursor=" + cursor]
-    env = dict(os.environ, GH_PROMPT_DISABLED="1", NO_COLOR="1",
-               GH_NO_UPDATE_NOTIFIER="1")
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=GH_TIMEOUT_SEC, env=env)
+                           timeout=GH_TIMEOUT_SEC, env=gh_env())
     except FileNotFoundError:
         raise GhError("gh_missing")
     except subprocess.TimeoutExpired:
@@ -458,6 +469,9 @@ class PrCache:
     def __init__(self, fetch=fetch_all):
         self._fetch = fetch
         self._lock = threading.Lock()
+        self._poked = threading.Condition(self._lock)
+        self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
+        self._poking = False
         self._running = False
         self._tried_at = None
         self._groups = {}
@@ -476,6 +490,41 @@ class PrCache:
             return {"prs": self._prs, "problems": self._problems,
                     "fetched_at": self._fetched_at, "error": self._error,
                     "refreshing": self._running}
+
+    def poke(self):
+        """PR が変わったという知らせを受ける。すぐ1回と、GitHub への反映を待ってもう1回取得する。
+
+        続けて呼ばれたら、まとめて取得する。取得中に呼ばれたら、終わってから取得し直す。
+        """
+        with self._lock:
+            now = time.monotonic()
+            if self._soon is None:
+                self._soon = now
+            self._again = now + POKE_AGAIN_SEC
+            self._poked.notify()
+            if not self._poking:
+                self._poking = True
+                threading.Thread(target=self._serve_pokes, daemon=True).start()
+
+    def _serve_pokes(self):
+        while True:
+            with self._lock:
+                due = [t for t in (self._soon, self._again) if t is not None]
+                if not due:
+                    self._poking = False
+                    return
+                now = time.monotonic()
+                at = min(due)
+                if self._tried_at is not None:
+                    at = max(at, self._tried_at + POKE_MIN_SEC)
+                if self._running or at > now:
+                    self._poked.wait(max(at - now, 0.5) if self._running else at - now)
+                    continue
+                self._soon = None
+                if self._again is not None and self._again <= now:
+                    self._again = None
+                self._running = True
+            self._refresh()
 
     def _refresh(self):
         groups, failures, prs = {}, {}, None
@@ -727,6 +776,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "bye")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return None
+        if self.path == "/api/refresh":   # hook.py が、Claude が PR を変えたときに使う
+            CACHE.poke()
+            return self._send(202, "accepted")
         m = re.fullmatch(r"/api/sessions/(%s)/open" % SESSION_ID_RE.pattern, self.path)
         if not m:
             return self._send(404, "not found")
@@ -819,6 +871,8 @@ def main(argv):
     except OSError as e:
         print("ポート %d で待ち受けられません: %s" % (PORT, e.strerror), file=sys.stderr)
         return 1
+    notifications.Watcher(gh_get, CACHE.poke,
+                          banners=os.environ.get("PR_DASH_NOTIFY") != "0").start()
     if "--open" in argv:
         threading.Thread(target=open_window, daemon=True).start()
     try:
