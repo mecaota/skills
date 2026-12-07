@@ -86,6 +86,18 @@ class ReviewState(unittest.TestCase):
         self.assertEqual(d.review_state(node(latestReviews=by("me"))), "none")
 
 
+class Dependencies(unittest.TestCase):
+    def test_label(self):
+        def labeled(*names, **over):
+            return own(node(labels={"nodes": [{"name": x} for x in names]}, **over))["dependencies"]
+        self.assertTrue(labeled("dependencies"))
+        self.assertTrue(labeled("bug", "Dependencies"))
+        self.assertFalse(labeled("dependency", "security"))
+        self.assertFalse(labeled(author={"login": "renovate", "__typename": "Bot"}))   # bot では決めない
+        self.assertFalse(own(node(labels=None))["dependencies"])
+        self.assertIn("labels(", d.QUERY)
+
+
 class CiStatus(unittest.TestCase):
     def test_states(self):
         for raw, want in (("SUCCESS", "success"), ("FAILURE", "failure"), ("ERROR", "failure"),

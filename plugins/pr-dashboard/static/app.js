@@ -159,6 +159,7 @@ let relation = "all";
 let filter = "all";
 const expanded = new Set();   // 全件を表示している区分
 const folded = new Set(loadSetting("folded", Array.isArray, []));   // 畳んでいるまとまり(TURNS のキー)
+let hideDependencies = loadSetting("hide-dependencies", (v) => typeof v === "boolean", true);
 let lastBoard = "";
 let connectionLost = false;
 let actionError = "";
@@ -356,19 +357,28 @@ function message(title, text, name = "git-pull-request") {
   return el("div", "blankslate", el("span", "icon", icon(name, 24)), el("h2", "", title), text ? el("p", "", text) : null);
 }
 
-function boardContent(prs) {
+// 一覧から外しているPRの説明。0件のときに「PRがない」と誤解されないようにする
+function scopeNote({ excluded }) {
+  return excluded.length ? `dependenciesのPRを${excluded.length}件除外しています。` : "";
+}
+
+// all は取得したすべてのPR、scope は一覧に含めるPR(splitScope の結果)
+function boardContent(all, scope) {
+  const prs = all && scope.shown;
   if (!prs) {
     if (data && data.error) return [message("PRを取得できませんでした",
       `${data.error.message}解決したら「更新」を押してください。`, "alert")];
     if (connectionLost) return [message("ダッシュボードに接続できません", "", "alert")];
     return [message("PRを読み込んでいます", "")];
   }
-  if (!prs.length && data.problems.length) {
+  if (!all.length && data.problems.length) {
     return [message("PRの一覧が不完全です", "取得できた範囲には、オープン中のPRはありません。", "alert")];
   }
-  if (!prs.length) {
+  if (!all.length) {
     return [message("オープン中のPRはありません", "自分が作成したPRや、レビュー担当・アサインになったPRが、ここに並びます。")];
   }
+  const note = scopeNote(scope);
+  if (!prs.length) return [message("表示するPRはありません", note, "search")];
   const match = FILTERS.find((f) => f[0] === filter)[2];
   const related = RELATION_FILTERS.find((f) => f[0] === relation)[2];
   const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -376,7 +386,7 @@ function boardContent(prs) {
     const text = `${p.title} ${p.repo}#${p.number} ${p.branch} ${p.author}`.toLowerCase();
     return match(p) && related(p) && words.every((w) => text.includes(w));
   });
-  if (!shown.length) return [message("条件に合うPRはありません", "絞り込みを変えてください。", "search")];
+  if (!shown.length) return [message("条件に合うPRはありません", `絞り込みを変えてください。${note}`, "search")];
   const groups = TURNS.map(([turn, label, lanes]) => {
     const total = shown.filter((p) => p.turn === turn).length;
     if (!total) return null;
@@ -403,16 +413,20 @@ function boardContent(prs) {
     title.id = "clear-title";
     groups.unshift(withRole(el("section", "banner success", el("div", "icon", icon("check-circle")),
       el("div", "content", title, el("p", "", "自分の作業が必要なPRはありません。",
-        old ? `「しばらく更新なし」には、対応やレビューを待っているPRが${old}件あります。` : ""))),
+        old ? `「しばらく更新なし」には、対応やレビューを待っているPRが${old}件あります。` : "", note))),
     "region", { "aria-labelledby": title.id }));
   }
   return groups;
 }
 
 function render() {
-  const prs = data && data.prs;
-  renderFilters(prs || []);
-  $("relations").hidden = $("filters").hidden = $("search-box").hidden = !(prs && prs.length);
+  const all = data && data.prs;
+  const scope = splitScope(all || [], hideDependencies);
+  const prs = all && scope.shown;   // 件数や一覧には、除外したあとのPRだけを使う
+  renderFilters(scope.shown);
+  for (const id of ["scope", "relations", "filters", "search-box"]) $(id).hidden = !(all && all.length);
+  $("hide-dependencies").checked = hideDependencies;
+  $("excluded").textContent = scope.excluded.length ? `${scope.excluded.length}件を除外中` : "";
 
   const notices = [];
   if (connectionLost) notices.push("ダッシュボードのサーバーが止まっています。新しいClaudeセッションを開くと起動します。");
@@ -446,14 +460,14 @@ function render() {
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
-  const key = JSON.stringify([prs, data && data.error, data && data.problems, connectionLost, relation, filter,
+  const key = JSON.stringify([all, hideDependencies, data && data.error, data && data.problems, connectionLost, relation, filter,
     [...expanded], [...folded],
     $("search").value, Math.floor(Date.now() / 60000)]);
   if (key === lastBoard) return;
   lastBoard = key;
   const active = document.activeElement;
   const back = active && active.closest("#board") ? active.dataset.key : null;
-  $("board").replaceChildren(...boardContent(prs));
+  $("board").replaceChildren(...boardContent(all, scope));
   markScrollable();
   if (back) {
     const target = [...$("board").querySelectorAll("a,button")].find((n) => n.dataset.key === back);
@@ -509,6 +523,11 @@ async function openSession(id) {
 
 $("refresh").addEventListener("click", () => {
   if ($("refresh").getAttribute("aria-disabled") !== "true") poll(true);
+});
+$("hide-dependencies").addEventListener("change", (event) => {
+  hideDependencies = event.target.checked;
+  saveSetting("hide-dependencies", hideDependencies);
+  render();
 });
 window.addEventListener("resize", markScrollable);
 $("search").addEventListener("input", render);

@@ -24,6 +24,7 @@
   --base-text-weight-medium: 500;
   --base-text-weight-normal: 400;
   --base-text-weight-semibold: 600;
+  --bgColor-accent-emphasis: #1f6feb;
   --bgColor-accent-muted: #388bfd1a;
   --bgColor-attention-emphasis: #9e6a03;
   --bgColor-attention-muted: #bb800926;
@@ -47,6 +48,7 @@
   --borderColor-success-muted: #2ea04366;
   --borderRadius-full: 624.9375rem;
   --borderRadius-medium: 0.375rem;
+  --borderRadius-small: 0.1875rem;
   --borderWidth-thick: 0.125rem;
   --borderWidth-thicker: 0.25rem;
   --borderWidth-thin: 0.0625rem;
@@ -153,6 +155,20 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .top h1 { font: var(--text-title-shorthand-medium); }
 .freshness { margin-left: auto; color: var(--fgColor-muted); font: var(--text-body-shorthand-small); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
+
+.scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
+.excluded { color: var(--fgColor-muted); font: var(--text-body-shorthand-small); }
+
+/* ---------- Checkbox */
+.checkbox { display: inline-flex; align-items: center; gap: var(--base-size-8); cursor: pointer; }
+.checkbox input {
+  display: grid; place-content: center; width: var(--base-size-16); height: var(--base-size-16); margin: 0; appearance: none; cursor: pointer;
+  border: var(--borderWidth-thin) solid var(--borderColor-emphasis); border-radius: var(--borderRadius-small); background: var(--bgColor-default);
+}
+.checkbox input:checked { border-color: var(--bgColor-accent-emphasis); background: var(--bgColor-accent-emphasis); }
+.checkbox input:checked::before { content: ""; width: 12px; height: 9px; background: var(--fgColor-onEmphasis);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='9' fill='none'%3E%3Cpath fill-rule='evenodd' clip-rule='evenodd' d='M11.78.22a.75.75 0 0 1 0 1.06L4.52 8.54a.75.75 0 0 1-1.06 0L.22 5.3a.75.75 0 0 1 1.06-1.06l2.71 2.7L10.72.22a.75.75 0 0 1 1.06 0Z' fill='%23fff'/%3E%3C/svg%3E") center / 75% no-repeat; }
+.checkbox input:focus-visible { outline-offset: var(--base-size-2); }
 
 /* ---------- TextInput */
 .text-input {

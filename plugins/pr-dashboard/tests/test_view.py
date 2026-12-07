@@ -36,5 +36,13 @@ class View(unittest.TestCase):
                                      "return {getItem: () => '%s'};" % raw), [], raw)
 
 
+    def test_dependencies(self):
+        prs = "[{n: 1, dependencies: true}, {n: 2, dependencies: false}]"
+        for hide, shown, excluded in (("true", [2], [1]), ("false", [1, 2], [])):
+            got = self.js("splitScope(%s, %s)" % (prs, hide))
+            self.assertEqual([p["n"] for p in got["shown"]], shown)
+            self.assertEqual([p["n"] for p in got["excluded"]], excluded)
+
+
 if __name__ == "__main__":
     unittest.main()

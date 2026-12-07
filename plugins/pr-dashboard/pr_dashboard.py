@@ -60,6 +60,7 @@ query($q: String!, $endCursor: String) {
       headRepository { nameWithOwner }
       author { login __typename }
       assignees(first: 20) { nodes { login } }
+      labels(first: 100) { nodes { name } }
       totalCommentsCount
       reviewDecision
       latestOpinionatedReviews(first: 50) { nodes { state author { login } } }
@@ -284,6 +285,8 @@ def normalize_pr(node, viewer, found):
         "branch": node["headRefName"],
         "author": author or "ghost",   # 退会したユーザーは、GitHub でも ghost と表示される
         "bot": (node.get("author") or {}).get("__typename") == "Bot",
+        "dependencies": any((x.get("name") or "").lower() == "dependencies"
+                            for x in _nodes(node.get("labels"))),
         "relations": relations,
         "my_review": my_review(node, viewer, found),
         "draft": bool(node["isDraft"]),
