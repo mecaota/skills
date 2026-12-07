@@ -53,6 +53,9 @@ def rollup(state, runs=(), contexts=()):
         "statusContextCountsByState": [{"state": s, "count": c} for s, c in contexts]}}
 
 
+THREAD = {"totalCount": 1, "nodes": [{"isResolved": False}]}
+
+
 class ReviewState(unittest.TestCase):
     def test_decision_wins(self):
         self.assertEqual(d.review_state(node(
@@ -103,15 +106,42 @@ class Lane(unittest.TestCase):
         self.assertEqual(own(node(**over))["lane"], want)
 
     def test_lanes(self):
-        self.check("idle")
-        self.check("idle", reviewDecision="REVIEW_REQUIRED")
-        self.check("waiting", reviewRequests={"totalCount": 1})
+        asked = {"reviewRequests": requests("bob")}
+        self.check("waiting", **asked)
         self.check("stale", updatedAt="2020-01-01T00:00:00Z", mergeable="CONFLICTING")
         self.check("approved", reviewDecision="APPROVED")
+        self.check("waiting", reviewDecision="APPROVED", statusCheckRollup=rollup("PENDING"))
         self.check("fix", reviewDecision="APPROVED", statusCheckRollup=rollup("FAILURE"))
         self.check("fix", reviewDecision="APPROVED", mergeable="CONFLICTING")
-        self.check("fix", reviewDecision="CHANGES_REQUESTED")
-        self.check("draft", isDraft=True, reviewDecision="CHANGES_REQUESTED")
+        self.check("fix", reviewDecision="APPROVED", reviewThreads=THREAD)
+        self.check("fix", reviewDecision="CHANGES_REQUESTED", **asked)
+        self.check("draft", isDraft=True, reviewDecision="CHANGES_REQUESTED", **asked)
+
+    def test_reviewer_not_set(self):
+        def reviewed(login, kind="User"):
+            return {"nodes": [{"state": "COMMENTED", "author": {"login": login, "__typename": kind}}]}
+        self.check("unassigned")
+        self.check("unassigned", reviewDecision="REVIEW_REQUIRED")
+        self.check("unassigned", statusCheckRollup=rollup("PENDING"))
+        # レビューを提出した人は、依頼から外れる
+        self.check("waiting", latestReviews=reviewed("bob"))
+        self.check("waiting", reviewDecision="REVIEW_REQUIRED", latestOpinionatedReviews={
+            "nodes": [{"state": "APPROVED", "author": {"login": "bob"}}]})
+        # 自分の返信や、自動でレビューする bot は、レビュアーに数えない
+        self.check("unassigned", latestReviews=reviewed("me"))
+        self.check("unassigned", latestReviews=reviewed("copilot", "Bot"))
+        bot = {"requestedReviewer": {"__typename": "Bot"}}
+        self.check("unassigned", reviewRequests={"totalCount": 1, "nodes": [bot]})
+        self.check("waiting", reviewRequests=requests(None))   # チーム宛て
+
+    def test_answered(self):
+        # 変更依頼に対応して、もう一度レビューを頼んだ
+        asked = {"reviewDecision": "CHANGES_REQUESTED", "reviewThreads": THREAD,
+                 "latestOpinionatedReviews": {"nodes": [
+                     {"state": "CHANGES_REQUESTED", "author": {"login": "bob"}}]}}
+        self.check("waiting", reviewRequests=requests("bob"), **asked)
+        self.check("fix", reviewRequests=requests("carol"), **asked)
+        self.check("fix", reviewRequests=requests("bob"), mergeable="CONFLICTING", **asked)
 
     def test_unresolved(self):
         pr = own(node(reviewThreads={
@@ -165,15 +195,54 @@ class Relations(unittest.TestCase):
         self.assertIsNone(others("assignee")["my_review"])
 
     def test_lanes(self):
-        self.assertEqual(others("requested")["lane"], "review")
-        self.assertEqual(others("requested", "assignee")["lane"], "review")
-        self.assertEqual(others("reviewed")["lane"], "reviewed")
-        self.assertEqual(others("reviewed", "assignee")["lane"], "assigned")
-        # 他の人の PR を、自分の PR 向けの「対応が必要」「マージできそう」に入れない
-        self.assertEqual(others("reviewed", reviewDecision="APPROVED")["lane"], "reviewed")
-        self.assertEqual(others("requested", mergeable="CONFLICTING")["lane"], "review")
-        self.assertEqual(others("requested", isDraft=True)["lane"], "draft")
-        self.assertEqual(others("requested", updatedAt="2020-01-01T00:00:00Z")["lane"], "stale")
+        def check(want, *found, **over):
+            self.assertEqual(others(*found, **over)["lane"], want)
+        def reviewed(state):
+            return {"viewerLatestReview": {"state": state}}
+        check("review", "requested")
+        check("review", "requested", "reviewed", reviewRequests=requests("me"))   # 再依頼
+        check("review", "requested", "assignee")
+        check("assigned", "assignee")
+        check("assigned", "reviewed", "assignee", **reviewed("APPROVED"))
+        check("reviewed", "reviewed", **reviewed("APPROVED"))
+        check("replied", "reviewed", **reviewed("CHANGES_REQUESTED"))
+        check("replied", "reviewed", **reviewed("COMMENTED"))
+        check("misc", "reviewed", **reviewed("DISMISSED"))
+        # 他の人の PR の状態は、自分の番かどうかに関係しない
+        check("reviewed", "reviewed", mergeable="CONFLICTING", **reviewed("APPROVED"))
+        check("replied", "reviewed", reviewDecision="APPROVED", **reviewed("COMMENTED"))
+        check("misc", "requested", isDraft=True)
+        check("stale", "requested", updatedAt="2020-01-01T00:00:00Z")
+
+
+class Tones(unittest.TestCase):
+    BROKEN = {"reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING",
+              "statusCheckRollup": rollup("FAILURE"), "reviewThreads": THREAD}
+
+    def check(self, pr, turn, **want):
+        self.assertEqual(pr["turn"], turn)
+        self.assertEqual({k: pr["tones"][k] for k in want}, want)
+
+    def test_author_side_work(self):
+        def all_are(tone):
+            return dict.fromkeys(("review", "ci", "conflict", "unresolved"), tone)
+        self.check(own(node(**self.BROKEN)), "me", **all_are("me"))
+        self.check(others("requested", **self.BROKEN), "me", my_review="me", **all_are("other"))
+        self.check(others("assignee", **self.BROKEN), "me", **all_are("me"))
+        self.check(own(node(updatedAt="2020-01-01T00:00:00Z", **self.BROKEN)), "other", **all_are("other"))
+
+    def test_own(self):
+        ok = {"statusCheckRollup": rollup("SUCCESS")}
+        self.check(own(node(**ok)), "me", review="me", ci="done")
+        self.check(own(node(reviewRequests=requests("bob"), **ok)), "others", review="others", ci="done")
+        self.check(own(node(reviewDecision="APPROVED", **ok)), "done", review="done", ci="done")
+        self.check(own(node(isDraft=True)), "me", review="other", draft="me")
+
+    def test_others(self):
+        self.check(others("requested", statusCheckRollup=rollup("SUCCESS"), reviewDecision="APPROVED"),
+                   "me", my_review="me", review="other", ci="other")
+        for state, tone in (("APPROVED", "done"), ("CHANGES_REQUESTED", "others"), ("COMMENTED", "others")):
+            self.check(others("reviewed", viewerLatestReview={"state": state}), tone, my_review=tone)
 
 
 def session(**over):

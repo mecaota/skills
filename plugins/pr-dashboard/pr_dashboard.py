@@ -61,9 +61,9 @@ query($q: String!, $endCursor: String) {
       totalCommentsCount
       reviewDecision
       latestOpinionatedReviews(first: 50) { nodes { state author { login } } }
-      latestReviews(first: 50) { nodes { state author { login } } }
+      latestReviews(first: 50) { nodes { state author { login __typename } } }
       viewerLatestReview { state }
-      reviewRequests(first: 50) { totalCount nodes { requestedReviewer { ... on User { login } } } }
+      reviewRequests(first: 50) { totalCount nodes { requestedReviewer { __typename ... on User { login } } } }
       reviewThreads(first: 100) { totalCount nodes { isResolved } }
       reviews(states: [PENDING], first: 1) { nodes {
         comments(first: 100) { nodes { replyTo { id } } }
@@ -155,32 +155,109 @@ def my_review(node, viewer, found):
     return {"state": state, "team": False, "again": False}
 
 
-def lane(pr):
-    """一覧の区分。
+def _is_bot(actor):
+    return (actor or {}).get("__typename") == "Bot"
 
-    自分の PR: fix(対応が要る) / approved / waiting / idle(依頼なし)
-    他の人の PR: review(自分のレビュー待ち) / assigned / reviewed
-    共通: stale / draft
+
+def has_requests(node):
+    """人かチームに、レビューを依頼しているか。"""
+    requests = node.get("reviewRequests") or {}
+    bots = sum(1 for r in _nodes(requests) if _is_bot(r.get("requestedReviewer")))
+    return (requests.get("totalCount") or 0) > bots
+
+
+def has_reviewer(node):
+    """レビュアーが決まっているか。
+
+    レビューを提出した人は依頼から外れるので、提出済みのレビューも見る。
+    自動でレビューする bot は、承認を待つ相手ではないので数えない。
     """
-    mine = "author" in pr["relations"]
+    author = _login(node.get("author"))
+    return has_requests(node) or any(
+        _login(r.get("author")) != author and not _is_bot(r.get("author"))
+        for key in ("latestReviews", "latestOpinionatedReviews") for r in _nodes(node.get(key)))
+
+
+def is_answered(node):
+    """変更を依頼した人の全員に、もう一度レビューを依頼しているか。"""
+    asked = {_login(r.get("author")) for r in _nodes(node.get("latestOpinionatedReviews"))
+             if r.get("state") == "CHANGES_REQUESTED"}
+    pending = {_login(r.get("requestedReviewer"))
+               for r in _nodes(node.get("reviewRequests"))} - {None}
+    return bool(asked) and asked <= pending
+
+
+# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(完了) / other(その他)
+TURNS = {
+    "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
+    "waiting": "others", "replied": "others",
+    "approved": "done", "reviewed": "done",
+    "misc": "other", "stale": "other",
+}
+
+
+def lane(pr):
+    """一覧の区分(TURNS のキー)。"""
     if is_stale(pr["updated_at"]):
         return "stale"
+    if "author" not in pr["relations"]:
+        if pr["draft"]:
+            return "misc"
+        review = (pr["my_review"] or {}).get("state")
+        if review == "requested":
+            return "review"
+        if "assignee" in pr["relations"]:
+            return "assigned"
+        return {"approved": "reviewed", "changes_requested": "replied",
+                "commented": "replied"}.get(review, "misc")
     if pr["draft"]:
         return "draft"
-    if not mine:
-        if pr["my_review"] and pr["my_review"]["state"] == "requested":
-            return "review"
-        return "assigned" if "assignee" in pr["relations"] else "reviewed"
     if needs_fix(pr):
         return "fix"
-    if pr["review"] == "approved":
-        return "approved"
-    return "waiting" if pr["requested"] else "idle"
+    if pr["review"] != "approved" and not pr["has_reviewer"]:
+        return "unassigned"
+    if pr["review"] != "approved" or pr["ci"]["state"] == "running":
+        return "waiting"
+    return "approved"
 
 
 def needs_fix(pr):
-    return bool(pr["review"] == "changes_requested" or pr["ci"]["state"] == "failure"
-                or pr["conflict"])
+    """PR に、作成者の対応が要るか。変更依頼に対応して再依頼したあとは、レビュアーの番とみなす。"""
+    return bool(pr["ci"]["state"] == "failure" or pr["conflict"]
+                or (not pr["answered"]
+                    and (pr["review"] == "changes_requested" or pr["unresolved"])))
+
+
+def tones(pr):
+    """バッジごとの、次に動く人。値は TURNS と同じ。"""
+    keys = ("review", "my_review", "ci", "conflict", "unresolved", "draft")
+    if pr["turn"] == "other":
+        return dict.fromkeys(keys, "other")
+    mine = "author" in pr["relations"]
+    # 作成者の対応が要ることは、自分の PR とアサインされた PR では自分の作業になる。
+    # それ以外では other にする。others の緑にすると、「失敗」を成功と読み違えやすい
+    owner = "me" if mine or "assignee" in pr["relations"] else "other"
+    reply = "others" if owner == "me" and pr["answered"] else owner
+    if pr["review"] == "changes_requested":
+        review = reply
+    elif not mine:
+        review = "other"   # 他の人どうしのレビュー
+    elif pr["review"] == "approved":
+        review = "done"
+    elif pr["has_reviewer"]:
+        review = "others"
+    else:
+        review = "other" if pr["draft"] else "me"
+    return {
+        "review": review,
+        "my_review": {"requested": "me", "approved": "done", "changes_requested": "others",
+                      "commented": "others"}.get((pr["my_review"] or {}).get("state"), "other"),
+        "ci": {"failure": owner, "running": "others" if owner == "me" else "other",
+               "success": "done" if owner == "me" else "other"}.get(pr["ci"]["state"], "other"),
+        "conflict": owner,
+        "unresolved": reply,
+        "draft": "me",
+    }
 
 
 def normalize_pr(node, viewer, found):
@@ -214,12 +291,16 @@ def normalize_pr(node, viewer, found):
                           - _pending_threads(node)),
         "unresolved_more": (threads.get("totalCount") or 0) > len(thread_nodes),
         "review": review_state(node),
-        "requested": bool((node.get("reviewRequests") or {}).get("totalCount")),
+        "requested": has_requests(node),
+        "has_reviewer": has_reviewer(node),
+        "answered": is_answered(node),
         "ci": ci_status(node),
         "conflict": node.get("mergeable") == "CONFLICTING",
     }
     pr["problem"] = needs_fix(pr)
     pr["lane"] = lane(pr)
+    pr["turn"] = TURNS[pr["lane"]]
+    pr["tones"] = tones(pr)
     return pr
 
 

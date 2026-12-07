@@ -2,16 +2,27 @@
 // PRのタイトルなど外部由来の文字列は、必ず textContent で入れる(innerHTML は使わない)
 
 const POLL_MS = 15000;
-const LANES = [
-  ["fix", "対応が必要", "自分のPRのうち、変更依頼・CIの失敗・コンフリクトがあるもの"],
-  ["review", "要レビュー", "自分がレビューを依頼されている、他の人のPR"],
-  ["approved", "マージできそう", "自分のPRのうち、承認済みで、CIの失敗やコンフリクトがないもの"],
-  ["waiting", "他の人のレビュー待ち", "自分のPRのうち、レビューを依頼しているもの"],
-  ["idle", "レビュー依頼なし", "自分のPRのうち、レビューの依頼が残っていないもの"],
-  ["assigned", "アサインされたPR", "自分がアサインされている、他の人のPR"],
-  ["reviewed", "レビュー済み", "自分がレビューした、他の人のPR"],
-  ["draft", "下書き", ""],
-  ["stale", "しばらく更新なし", "30日以上更新がないPR"],
+// 次に動く人ごとのまとまり。区分がどれに入るかは、サーバーが決める(pr.turn)
+const TURNS = [
+  ["me", "自分の作業", [
+    ["fix", "対応が必要", "自分のPRのうち、変更依頼・CIの失敗・コンフリクト・未解決の指摘があるもの"],
+    ["review", "要レビュー", "自分がレビューを依頼されている、他の人のPR"],
+    ["assigned", "アサインされたPR", "自分がアサインされている、他の人のPR"],
+    ["unassigned", "レビュアー未設定", "自分のPRのうち、レビュアーが決まっていないもの"],
+    ["draft", "自分の下書き", ""],
+  ]],
+  ["others", "他の人の作業待ち", [
+    ["waiting", "レビュー・CI待ち", "自分のPRのうち、レビューかCIの結果を待っているもの"],
+    ["replied", "作成者の対応待ち", "自分が変更依頼かコメントをした、他の人のPR"],
+  ]],
+  ["done", "作業完了", [
+    ["approved", "マージできそう", "自分のPRのうち、承認済みで、対応することがないもの"],
+    ["reviewed", "自分が承認済み", "自分が承認した、他の人のPR"],
+  ]],
+  ["other", "その他", [
+    ["misc", "他の人の下書きなど", ""],
+    ["stale", "しばらく更新なし", "30日以上更新がないPR"],
+  ]],
 ];
 const LANE_LIMIT = 8;   // これより多い区分は、畳んで表示する
 const RELATIONS = {
@@ -19,27 +30,22 @@ const RELATIONS = {
   reviewer: "レビュー担当",
   assignee: "アサイン",
 };
+// 文言だけを持つ。色は、サーバーが自分から見て決める(pr.tones)
 const REVIEW = {
-  changes_requested: ["変更依頼あり", "bad"],
-  approved: ["承認済み", "good"],
-  review_required: ["レビュー待ち", "wait"],
-  commented: ["コメントのみ", "wait"],
-  none: ["レビューなし", "quiet"],
+  changes_requested: "変更依頼あり",
+  approved: "承認済み",
+  review_required: "レビュー待ち",
+  commented: "コメントのみ",
+  none: "レビューなし",
 };
 const MY_REVIEW = {
-  requested: ["要レビュー", "mine"],
-  approved: ["自分は承認済み", "good"],
-  changes_requested: ["自分が変更依頼", "bad"],
-  commented: ["自分はコメント済み", "quiet"],
-  dismissed: ["自分のレビューは取消", "quiet"],
+  requested: "要レビュー",
+  approved: "自分は承認済み",
+  changes_requested: "自分が変更依頼",
+  commented: "自分はコメント済み",
+  dismissed: "自分のレビューは取消",
 };
-const CI = {
-  success: ["成功", "good"],
-  failure: ["失敗", "bad"],
-  running: ["実行中", "wait"],
-  none: ["なし", "quiet"],
-  unknown: ["不明", "quiet"],
-};
+const CI = { success: "成功", failure: "失敗", running: "実行中", none: "なし", unknown: "不明" };
 const RELATION_FILTERS = [
   ["all", "すべて", () => true],
   ...Object.entries(RELATIONS).map(([key, label]) => [key, label, (p) => p.relations.includes(key)]),
@@ -85,30 +91,28 @@ function ago(ms) {
   return `${Math.floor(day / 365)}年前`;
 }
 
-function status(label, [text, tone], detail) {
-  const badge = el("span", `status ${tone}`, text);
-  return el("div", "cell", el("span", "label", label), badge,
-    typeof detail === "string" ? el("span", "detail", detail) : detail);
+function badge(text, tone) {
+  return el("span", `status ${tone}`, text);
 }
 
-function reviewCell(pr, conflict) {
-  const badges = [];
+function reviewCell(pr) {
   const mine = pr.my_review;
-  if (mine) {
-    badges.push(MY_REVIEW[mine.state]);
-  }
-  let overall = REVIEW[pr.review] || [pr.review, "quiet"];
-  if (isMine(pr) && pr.review === "review_required") {
-    overall = pr.requested ? ["他の人のレビュー待ち", "wait"] : ["承認が必要", "wait"];
+  let overall = REVIEW[pr.review] || pr.review;
+  if (isMine(pr) && !["approved", "changes_requested"].includes(pr.review)) {
+    if (!pr.has_reviewer) overall = "レビュアー未設定";
+    else if (pr.requested) overall = "他の人のレビュー待ち";
+    else if (pr.review === "review_required") overall = "承認待ち";
   }
   // 自分のレビューの状況と重なる全体の状態は、省く
   const same = mine && (pr.review === "none" || (mine.state === "commented" && pr.review === "commented")
     || (mine.state === "requested" && pr.review === "review_required"));
-  if (!same) badges.push(overall);
-  const notes = mine ? [mine.again ? "再依頼" : "", mine.team ? "チーム宛て" : ""].filter(Boolean) : [];
+  const notes = [mine && mine.again ? "再依頼" : "", mine && mine.team ? "チーム宛て" : "",
+    isMine(pr) && pr.answered ? "再依頼済み" : ""].filter(Boolean);
   return el("div", "cell", el("span", "label", "レビュー"),
-    ...badges.map(([text, tone]) => el("span", `status ${tone}`, text)),
-    notes.length ? el("span", "detail", notes.join("・")) : null, conflict);
+    mine ? badge(MY_REVIEW[mine.state], pr.tones.my_review) : null,
+    same ? null : badge(overall, pr.tones.review),
+    notes.length ? el("span", "detail", notes.join("・")) : null,
+    pr.conflict ? badge("コンフリクト", pr.tones.conflict) : null);
 }
 
 function ciDetail(ci) {
@@ -139,18 +143,17 @@ function row(pr) {
   link.rel = "noreferrer";
   const branch = el("span", "branch", pr.branch);
   branch.title = pr.branch;
-  const meta = el("p", "meta", pr.draft ? el("span", "status quiet", "下書き") : null,
+  const meta = el("p", "meta", pr.draft ? badge("下書き", pr.tones.draft) : null,
     el("span", "repo", `${pr.repo}#${pr.number}`),
     el("span", "time", `${ago(Date.parse(pr.updated_at))}に更新`.replace("今に", "今")), branch);
   const main = el("div", "pr", link, meta);
-  main.append(el("p", "relations", ...pr.relations.map((r) => el("span", `relation ${r}`, RELATIONS[r])),
+  main.append(el("p", "relations", ...pr.relations.map((r) => el("span", "relation", RELATIONS[r])),
     isMine(pr) ? null : el("span", "by", `作成者: ${pr.author}${pr.bot ? "(bot)" : ""}`)));
-  const conflict = pr.conflict ? el("span", "status bad", "コンフリクト") : null;
   const unresolved = pr.unresolved
     ? `未解決 ${pr.unresolved}${pr.unresolved_more ? "以上" : ""}` : "";
   const comments = el("div", "cell", el("span", "label", "コメント"),
     el("span", pr.comments ? "count" : "count zero", String(pr.comments)),
-    unresolved ? el("span", "detail strong", unresolved) : null);
+    unresolved ? badge(unresolved, pr.tones.unresolved) : null);
   const sessions = el("div", "cell sessions");
   if (pr.sessions.length) {
     sessions.append(el("span", "label", "セッション"), ...pr.sessions.map((s) => {
@@ -159,8 +162,10 @@ function row(pr) {
       return button;
     }));
   }
-  return el("li", `row ${pr.lane}`, main, reviewCell(pr, conflict),
-    status("CI", CI[pr.ci.state], ciDetail(pr.ci)), comments, sessions);
+  const checks = ciDetail(pr.ci);
+  const ci = el("div", "cell", el("span", "label", "CI"), badge(CI[pr.ci.state], pr.tones.ci),
+    checks ? el("span", "detail", checks) : null);
+  return el("li", "row", main, reviewCell(pr), ci, comments, sessions);
 }
 
 function renderFilterRow(id, filters, current, prs, choose) {
@@ -226,24 +231,28 @@ function boardContent(prs) {
     return match(p) && related(p) && words.every((w) => text.includes(w));
   });
   if (!shown.length) return [message("条件に合うPRはありません", "絞り込みを変えてください。")];
-  const lanes = LANES.map(([key, label, hint]) => {
-    const items = shown.filter((p) => p.lane === key);
-    if (!items.length) return null;
-    return el("section", `lane ${key}`,
-      el("h2", "", label, el("span", "n", String(items.length)),
-        hint ? el("span", "hint", hint) : null),
+  const groups = TURNS.map(([turn, label, lanes]) => {
+    const total = shown.filter((p) => p.turn === turn).length;
+    if (!total) return null;
+    return el("section", `turn ${turn}`,
+      el("h2", "", label, el("span", "n", String(total))),
       el("div", "columns", ...["PR", "レビュー", "CI", "コメント", "Claudeセッション"]
         .map((t) => el("span", "", t))),
-      ...rows(key, items, words.length > 0));
+      ...lanes.flatMap(([key, name, hint]) => {
+        const items = shown.filter((p) => p.lane === key);
+        if (!items.length) return [];
+        return [el("h3", "", name, el("span", "n", String(items.length)),
+          hint ? el("span", "hint", hint) : null), ...rows(key, items, words.length > 0)];
+      }));
   }).filter(Boolean);
   if (filter === "all" && relation === "all" && !words.length && !data.problems.length
-      && !prs.some((p) => ["fix", "review"].includes(p.lane) || (p.lane === "draft" && awaitsMe(p)))) {
+      && !prs.some((p) => p.turn === "me")) {
     const old = prs.filter((p) => p.lane === "stale"
       && (awaitsMe(p) || (isMine(p) && p.problem))).length;
-    lanes.unshift(el("p", "clear", "対応が必要なPRはありません。",
+    groups.unshift(el("p", "clear", "自分の作業が必要なPRはありません。",
       old ? `「しばらく更新なし」には、対応やレビューを待っているPRが${old}件あります。` : ""));
   }
-  return lanes;
+  return groups;
 }
 
 function render() {
@@ -271,7 +280,7 @@ function render() {
   $("refresh").disabled = Boolean(data && data.refreshing);
   $("freshness").textContent = data && data.refreshing ? "更新中"
     : data && data.fetched_at ? `${ago(data.fetched_at * 1000)}に取得`.replace("今に", "今") : "";
-  const fixes = (prs || []).filter((p) => ["fix", "review"].includes(p.lane)).length;
+  const fixes = (prs || []).filter((p) => p.turn === "me").length;
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
