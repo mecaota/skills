@@ -25,9 +25,8 @@
   --base-text-weight-normal: 400;
   --base-text-weight-semibold: 600;
   --bgColor-accent-emphasis: #1f6feb;
-  --bgColor-accent-muted: #388bfd1a;
-  --bgColor-attention-emphasis: #9e6a03;
   --bgColor-attention-muted: #bb800926;
+  --bgColor-danger-emphasis: #da3633;
   --bgColor-default: #0d1117;
   --bgColor-disabled: #212830;
   --bgColor-muted: #151b23;
@@ -37,6 +36,7 @@
   --borderColor-accent-emphasis: #1f6feb;
   --borderColor-attention-emphasis: #9e6a03;
   --borderColor-attention-muted: #bb800966;
+  --borderColor-danger-emphasis: #da3633;
   --borderColor-default: #3d444d;
   --borderColor-disabled: #656c761a;
   --borderColor-emphasis: #656c76;
@@ -93,6 +93,7 @@
   --counter-borderColor: #00000000;
   --fgColor-accent: #4493f8;
   --fgColor-attention: #d29922;
+  --fgColor-danger: #f85149;
   --fgColor-default: #f0f6fc;
   --fgColor-disabled: #656c76;
   --fgColor-muted: #9198a1;
@@ -275,11 +276,11 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .blankslate h2 { margin-block-end: var(--base-size-4); font: var(--text-title-shorthand-medium); text-wrap: balance; }
 .blankslate p { color: var(--fgColor-muted); font: var(--text-body-shorthand-large); text-wrap: balance; }
 
-/* ---------- 次に動く人の4色。黄=attention、緑=success、青=accent、灰=neutral */
+/* ---------- 次に動く人の4色。赤=danger、黄=attention、緑=success、灰=neutral */
 .turn { margin-top: var(--base-size-24); }
-.turn.me { --tone-fg: var(--fgColor-attention); --tone-bar: var(--borderColor-attention-emphasis); }
+.turn.me { --tone-fg: var(--fgColor-danger); --tone-bar: var(--borderColor-danger-emphasis); }
+.turn.done { --tone-fg: var(--fgColor-attention); --tone-bar: var(--borderColor-attention-emphasis); }
 .turn.others { --tone-fg: var(--fgColor-success); --tone-bar: var(--borderColor-success-emphasis); }
-.turn.done { --tone-fg: var(--fgColor-accent); --tone-bar: var(--borderColor-accent-emphasis); }
 .turn.other { --tone-fg: var(--fgColor-neutral); --tone-bar: var(--borderColor-neutral-emphasis); }
 .turn > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--base-size-8); color: var(--tone-fg);
   position: sticky; top: calc(var(--heading-top) - 1px); z-index: 1;   /* 1px 重ねて、端数の隙間から下の行が見えないようにする */
@@ -329,21 +330,20 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .title:hover { text-decoration: underline; }
 .turn.other .title { color: var(--fgColor-muted); }
 .turn.other .title:hover { color: var(--fgColor-accent); text-decoration: none; }
-.branch { min-width: 0; padding: var(--base-size-2) var(--base-size-6); border-radius: var(--borderRadius-medium); background: var(--bgColor-accent-muted);
+.branch { min-width: 0; padding: var(--base-size-2) var(--base-size-6); border-radius: var(--borderRadius-medium); background: var(--bgColor-muted);
   color: var(--fgColor-muted); font: var(--text-body-size-small) var(--fontStack-monospace); overflow-wrap: anywhere; }
 
-/* ---------- Label、StateLabel(黄だけ) */
+/* ---------- Label、StateLabel(赤だけ)。成功や承認済み(done)は、まとまりの黄ではなく、GitHub と同じ緑にする */
 .label {
   display: inline-flex; align-items: center; gap: var(--base-size-4); height: var(--base-size-24); padding: 0 var(--base-size-8); white-space: nowrap;
   border: var(--borderWidth-thin) solid var(--borderColor-default); border-radius: var(--borderRadius-full); background: transparent; color: var(--fgColor-default);
   font-size: var(--text-body-size-small); font-weight: var(--base-text-weight-medium); line-height: 1;
 }
 .label.small { height: var(--base-size-20); padding: 0 var(--base-size-6); }
-.label.others { border-color: var(--bgColor-success-emphasis); color: var(--fgColor-success); }
-.label.done { border-color: var(--bgColor-accent-emphasis); color: var(--fgColor-accent); }
+.label.others, .label.done { border-color: var(--bgColor-success-emphasis); color: var(--fgColor-success); }
 .label.other { border-color: var(--borderColor-muted); color: var(--fgColor-muted); }
-.label.me { padding: var(--base-size-4) var(--base-size-8); border: 0; background: var(--bgColor-attention-emphasis);
-  box-shadow: var(--boxShadow-thin) var(--borderColor-attention-emphasis); color: var(--fgColor-onEmphasis); font-weight: var(--base-text-weight-semibold); line-height: 16px; }
+.label.me { padding: var(--base-size-4) var(--base-size-8); border: 0; background: var(--bgColor-danger-emphasis);
+  box-shadow: var(--boxShadow-thin) var(--borderColor-danger-emphasis); color: var(--fgColor-onEmphasis); font-weight: var(--base-text-weight-semibold); line-height: 16px; }
 
 /* ---------- セッション */
 .session { max-width: 100%; min-width: 0; }
