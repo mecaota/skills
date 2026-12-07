@@ -9,6 +9,7 @@
 | japanese-review | 日本語で書いた文書を、Antigravity(gemini MCP)→ gemini-api → セルフレビューの順で校正する |
 | orchestrator | メインセッションを自分では作業しない指揮塔(管理職)にして、サブセッションとサブエージェントに下請けに出す。どこまで任せるかをオプションで指定できる |
 | code-review-pr | 公式プラグイン code-review(`code-review:code-review`)の結果を、インラインコメント付きの GitHub レビューとして PR に置く。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできる |
+| pr-dashboard | 自分が出している open の PR を一覧するローカルダッシュボード。レビュー状態・CI・コメント数と、対応する Claude セッションへのリンクを表示する |
 
 ## インストール
 
@@ -20,6 +21,7 @@ Claude Code で次を実行します。
 /plugin install japanese-review@mecaota-skills
 /plugin install orchestrator@mecaota-skills
 /plugin install code-review-pr@mecaota-skills
+/plugin install pr-dashboard@mecaota-skills
 ```
 
 retrospective は、Anthropic 公式マーケットプレイス(claude-plugins-official)の claude-md-management プラグインに依存します。先に claude-plugins-official をマーケットプレイスとして追加しておいてください(必要なら claude-md-management も入れます)。依存が入らないと、retrospective 自体が読み込まれません。
@@ -151,6 +153,12 @@ PRの Description、リリースノート、メモなど、日本語の文書を
 - 送信済みのレビューは、API でも UI でも削除できません。
 
 `verdict` の判定には限界があります。code-review はバグと CLAUDE.md 違反だけを高精度で拾う設計で、設計の妥当性やテストの十分さは見ません。指摘が0件でも、それらまで保証したことにはなりません。
+
+## pr-dashboard の使い方
+
+インストール後、新しいセッションを開くと自動で起動します(稼働中なら何もしません)。手動では http://127.0.0.1:8788 で開けます。
+
+macOS、Claude デスクトップアプリ、ログイン済みの GitHub CLI(`gh`)が必要です。表示の意味や、PR とセッションの対応づけは、[プラグインの README](plugins/pr-dashboard/README.md) を参照してください。
 
 ## 学習ログについて
 
