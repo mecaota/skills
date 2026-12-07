@@ -1,0 +1,21 @@
+{
+  "sources": {
+    "ui/build.mjs": "ffdbcbb06dfa52456fad92fe8f3d76a243b2259c5c1f895b80cad1d787929aba",
+    "ui/licenses/@primer__live-region-element.txt": "85c3deb4dbe213913d5955636183e1803954c0b63d6a0ba49be1db20cafef769",
+    "ui/licenses/@primer__react.txt": "bf4f127cb7d82ed5c00d7095616440211225f4ca3b0195a0ecd0051720df5c18",
+    "ui/licenses/focus-visible.txt": "2c4e8f50320b12c091ca21da98f3cb8d70e28e35c98c2ce3546ba985a73d5e91",
+    "ui/package-lock.json": "af2252fb638d91551fde1083990b821f84f67c41b38781479a22949627d13eec",
+    "ui/package.json": "41ec51b30b1590e50138fb960e4f2a3ff8be96a27da5a911f2faf5e3f2d6cb53",
+    "ui/src/app.jsx": "0896298539f2a7d673392770884820fc997c774ba8c6247f89b83c0107f654ea",
+    "ui/src/board.jsx": "b111ff649eff68519a1bef1656f0ed0ed4e503d2262887844711432139bd505c",
+    "ui/src/model.js": "2d94f72ec0fd4a158aca3b8f6fcf9ec39f18f9d77aa64f2f2ce0f0c8f5d8e62d",
+    "ui/src/store.js": "ebf2e78487ff3305a0ae534f5f79184b22a8b40917bcda95e53ca77a0aae39ac",
+    "ui/src/style.css": "455ef8a1f1bfc5d03d5740e65b6e7f05976afa4c68d92c2e567c9850738ecc64",
+    "ui/src/view.js": "66a228ac8b0a7d6fb04f82c823799ceddbcd153d7185ef2cb4126962ac48e799"
+  },
+  "outputs": {
+    "static/app.js": "31b5fa4b1f80df48c10e6f379b7657e538db6ebc2500496a28be45ffe30b5206",
+    "static/style.css": "befd99b5586f400d5496c9cf0f70a34aff3794427469017d274308ce5c847db7",
+    "THIRD_PARTY_NOTICES.md": "c2e8773fb9b26e491836324f105c8d80e4852451f3893570125ab41acdce40d0"
+  }
+}

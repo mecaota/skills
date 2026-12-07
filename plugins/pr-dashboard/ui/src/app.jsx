@@ -1,0 +1,161 @@
+import { useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { Banner, BaseStyles, Button, Checkbox, Heading, SegmentedControl, Select, Spinner, Text, TextInput } from "@primer/react";
+import { BellIcon, BellSlashIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
+import { Board } from "./board.jsx";
+import { FILTERS, RELATION_FILTERS, ago, clock } from "./model.js";
+import {
+  isBusy, notifying, permission, refresh, setFilter, setHideDependencies, setOwner, setRelation, setSearch, start, toggleNotify, useDashboard,
+} from "./store.js";
+import { notifyProblem, ownerChoices, splitScope } from "./view.js";
+import "@primer/primitives/dist/css/primitives.css";
+import "@primer/primitives/dist/css/functional/themes/dark.css";
+import "./style.css";
+
+function noticesFor({ data, connectionLost, actionError, notifyTried }) {
+  const notices = [];
+  if (connectionLost) notices.push("ダッシュボードのサーバーが止まっています。新しいClaudeセッションを開くと起動します。");
+  if (actionError) notices.push(actionError);
+  const blocked = notifyTried ? notifyProblem(permission(), location.origin) : "";
+  if (blocked) notices.push(blocked);
+  if (!data) return notices;
+  if (data.error && data.prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。解決したら「更新」を押してください。`);
+  let failed = false;
+  for (const p of data.problems) {
+    if (p.kind === "partial") {
+      notices.push(`「${p.label}」の一部を取得できませんでした。組織のSSO認可などを確認してください。`);
+    } else {
+      failed = true;
+      notices.push(`「${p.label}」を取得できませんでした。${p.previous ? `前回の内容${p.partial ? "(一部が欠けています)" : ""}を表示しています。` : "一覧には含まれていません。"}${p.message}`);
+    }
+  }
+  if (failed && !data.error) notices.push("解決したら「更新」を押してください。");
+  return notices;
+}
+
+function freshnessOf(state) {
+  const { data, connectionLost } = state;
+  if (isBusy(state)) return "更新中";
+  if (!data || !data.fetched_at) return "";
+  // 警告の帯はスクロールすると隠れるので、固定部分にも失敗を出す
+  const failure = connectionLost || data.error ? "更新できませんでした・"
+    : data.problems.some((p) => p.kind === "failed") ? "一部を更新できませんでした・" : "";
+  return `${failure}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})`;
+}
+
+// Primer の ToggleSwitch は、読み上げのための <style> を画面に足し、CSP に触れるので使わない
+function NotifyButton({ on }) {
+  return (
+    <Button role="switch" aria-checked={on} className={`notify ${on ? "selected" : ""}`} leadingVisual={on ? BellIcon : BellSlashIcon} onClick={toggleNotify}>
+      通知<span aria-hidden="true"> {on ? "ON" : "OFF"}</span>
+    </Button>
+  );
+}
+
+// disabled にすると、フォーカスが外れる。Button の loading は、ToggleSwitch と同じ理由で使わない
+function RefreshButton({ busy }) {
+  return (
+    <Button aria-disabled={busy} leadingVisual={busy ? <Spinner size="small" srText={null} /> : SyncIcon} onClick={refresh}>更新</Button>
+  );
+}
+
+function Header({ state, hasPrs, children }) {
+  const ref = useRef(null);
+  useEffect(() => {   // まとまりの見出しを、上部の固定部分のすぐ下に付けるため
+    const observer = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--pinned-height", `${ref.current.getBoundingClientRect().height}px`);
+    });
+    observer.observe(ref.current, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div ref={ref} className="pinned">
+      <header className="top">
+        <Heading as="h1" variant="medium">PR</Heading>
+        {hasPrs && <TextInput type="search" className="search" leadingVisual={SearchIcon} placeholder="PRを絞り込む" aria-label="PRを絞り込む"
+          autoComplete="off" value={state.search} onChange={(event) => setSearch(event.target.value)} />}
+        <Text as="p" size="small" className="freshness">{freshnessOf(state)}</Text>
+        <NotifyButton on={notifying(state)} />
+        <RefreshButton busy={isBusy(state)} />
+      </header>
+      {children}
+    </div>
+  );
+}
+
+function Scope({ state, excluded, more }) {
+  return (
+    <div className="scope" role="group" aria-label="一覧に含めるPR">
+      <label className="owner">Organization
+        <Select className={state.owner ? "active" : undefined} value={state.owner} onChange={(event) => setOwner(event.target.value)}>
+          {ownerChoices(state.data.prs, state.owner, state.hideDependencies).map(([name, count]) => (
+            <Select.Option key={name} value={name}>{`${name || "すべて"}(${count}${more}件)`}</Select.Option>
+          ))}
+        </Select>
+      </label>
+      <label className="checkbox">
+        <Checkbox checked={state.hideDependencies} onChange={(event) => setHideDependencies(event.target.checked)} />
+        dependencies を除外
+      </label>
+      <Text size="small" className="muted">{excluded.length > 0 && `${excluded.length}件を除外中`}</Text>
+    </div>
+  );
+}
+
+function Relations({ state, prs, more }) {
+  return (
+    <div className="segments">
+      <SegmentedControl aria-label="自分との関係で絞り込む" onChange={(index) => setRelation(RELATION_FILTERS[index][0])}>
+        {RELATION_FILTERS.map(([key, label, match]) => (
+          <SegmentedControl.Button key={key} selected={state.relation === key} count={`${prs.filter(match).length}${more}`}>{label}</SegmentedControl.Button>
+        ))}
+      </SegmentedControl>
+    </div>
+  );
+}
+
+function Filters({ state, prs, more }) {
+  const related = prs.filter(RELATION_FILTERS.find((f) => f[0] === state.relation)[2]);
+  return (
+    <div className="filters" role="group" aria-label="状態で絞り込む">
+      {FILTERS.map(([key, label, match]) => (
+        <Button key={key} size="small" aria-pressed={state.filter === key} className={state.filter === key ? "selected" : undefined}
+          count={`${related.filter(match).length}${more}`} onClick={() => setFilter(key)}>{label}</Button>
+      ))}
+    </div>
+  );
+}
+
+function App() {
+  const state = useDashboard();
+  const { data } = state;
+  const scope = splitScope((data && data.prs) || [], state.owner, state.hideDependencies);
+  const prs = scope.shown;   // 件数や一覧には、除外したあとのPRだけを使う
+  const hasPrs = Boolean(data && data.prs && data.prs.length);
+  const more = data && data.problems.length ? "+" : "";   // 欠けがあれば「以上」
+  const notices = noticesFor(state);
+  const fixes = prs.filter((p) => p.turn === "me").length;
+  useEffect(() => {
+    document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
+  }, [fixes]);
+  return (
+    <BaseStyles>
+      <Header state={state} hasPrs={hasPrs}>
+        {hasPrs && <Scope state={state} excluded={scope.excluded} more={more} />}
+        {hasPrs && <Relations state={state} prs={prs} more={more} />}
+      </Header>
+      {hasPrs && <Filters state={state} prs={prs} more={more} />}
+      <div role="status">
+        {notices.length > 0 && (
+          <Banner id="notice" variant="warning" title="警告" hideTitle className="banner">
+            {notices.map((text, i) => <p key={i}>{text}</p>)}
+          </Banner>
+        )}
+      </div>
+      <Board state={state} scope={scope} />
+    </BaseStyles>
+  );
+}
+
+createRoot(document.getElementById("root")).render(<App />);
+start();

@@ -1,0 +1,98 @@
+/* 配置と、Primer の部品にないものだけを書く。色や大きさは、@primer/primitives のトークンを使う */
+:root { --page-padding: var(--base-size-24); --heading-top: var(--pinned-height, 0px); --BaseStyles-fontFamily: var(--fontStack-sansSerif); }
+
+/* ---------- ページ全体 */
+:root { background: var(--bgColor-default); color-scheme: dark; }
+body { margin: 0 auto; padding: var(--page-padding); max-width: 1280px; font: var(--text-body-shorthand-medium); }
+p { margin: 0; }
+::selection { background: var(--selection-bgColor); }
+:focus-visible { outline: var(--focus-outline); }
+.muted, .freshness, .detail { color: var(--fgColor-muted); }
+.detail { font: var(--text-caption-shorthand); white-space: nowrap; }
+.banner { margin-top: var(--base-size-16); }
+
+/* ---------- 上部の固定部分。下の行が透けないよう、ページの余白まで塗る */
+.pinned {
+  position: sticky; top: 0; z-index: 2; margin: calc(var(--page-padding) * -1) calc(var(--page-padding) * -1) 0; padding: var(--base-size-16) var(--page-padding);
+  border-block-end: var(--borderWidth-thin) solid var(--borderColor-muted); background: var(--bgColor-default);
+}
+/* キーボードで移動した先が、固定部分の下に隠れないようにする */
+.filters button, .turn-heading button { scroll-margin-top: var(--heading-top); }
+/* 横にはみ出す表では、Primer が表を囲む要素がフォーカスを受ける */
+:has(> .table), .table a, .table button { scroll-margin-top: calc(var(--heading-top) + var(--base-size-40) + var(--base-size-8)); }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--stack-gap-condensed) var(--stack-gap-normal); }
+.search { flex: 1 1 240px; max-width: 420px; }
+.freshness { margin-left: auto; }
+.filters { display: flex; flex-wrap: wrap; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
+.segments { display: flex; margin-top: var(--base-size-16); }
+.segments li { white-space: nowrap; }
+
+.scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
+.owner { display: inline-flex; align-items: center; gap: var(--base-size-8); min-width: 0; margin-right: var(--base-size-8); white-space: nowrap; }
+.owner > span { min-width: 0; }
+/* フォーカスの枠は、Primer が外側の要素に付ける */
+.owner select { outline: none; text-overflow: ellipsis; }
+.owner > .active { border-color: var(--control-borderColor-selected); }
+.owner > .active:focus-within { border-color: var(--borderColor-accent-emphasis); }
+.checkbox { display: inline-flex; align-items: center; gap: var(--base-size-8); cursor: pointer; }
+.checkbox input { margin: 0; cursor: pointer; }
+
+/* ---------- 押した状態のボタン(Primer の Button にはない) */
+button.selected, button.selected:hover { background: var(--button-default-bgColor-selected); border-color: var(--control-borderColor-selected); }
+button.notify.selected [data-component="leadingVisual"] { color: var(--fgColor-accent); }
+/* 開閉のボタンは、開いていても押した見た目にしない */
+button.toggle[aria-expanded="true"]:not(:hover, :active) { background: transparent; }
+
+/* ---------- 次に動く人の4色。赤=danger、黄=attention、緑=success、灰=neutral */
+.turn { margin-top: var(--base-size-24); }
+.turn.me { --tone-fg: var(--fgColor-danger); --tone-bar: var(--borderColor-danger-emphasis); }
+.turn.done { --tone-fg: var(--fgColor-attention); --tone-bar: var(--borderColor-attention-emphasis); }
+.turn.others { --tone-fg: var(--fgColor-success); --tone-bar: var(--borderColor-success-emphasis); }
+.turn.other { --tone-fg: var(--fgColor-neutral); --tone-bar: var(--borderColor-neutral-emphasis); }
+.turn-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--base-size-8);
+  position: sticky; top: calc(var(--heading-top) - 1px); z-index: 1;   /* 1px 重ねて、端数の隙間から下の行が見えないようにする */
+  margin-inline: calc(var(--base-size-8) * -1); padding: calc(var(--base-size-4) + 1px) var(--base-size-8) var(--base-size-8); background: var(--bgColor-default); }
+.turn-heading button.toggle { margin-left: calc(var(--base-size-8) * -1); padding: 0 var(--base-size-8); border: 0; color: var(--tone-fg); font: inherit; }
+.turn-heading [data-component="text"] { display: flex; align-items: center; gap: var(--base-size-8); }
+
+/* ---------- 一覧 */
+.table tr > :first-child { border-inline-start: var(--borderWidth-thicker) solid var(--tone-bar); }
+.table th, .table td { min-width: 0; }
+.table .main { font-weight: var(--base-text-weight-normal); }
+.table .group, .table .wide { grid-column: 1 / -1; }
+.table .group { align-items: baseline; gap: var(--base-size-8); border-block-start: 0; font-weight: var(--base-text-weight-normal); }
+.table .group strong { color: var(--fgColor-default); font-weight: var(--base-text-weight-semibold); }
+.cell { display: flex; flex-direction: column; align-items: flex-start; gap: var(--base-size-4); min-width: 0; max-width: 100%; }
+.count { display: inline-flex; align-items: center; gap: var(--base-size-4); color: var(--fgColor-muted); }
+
+.pr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--base-size-8); width: 100%; }
+.pr > svg { margin-top: 2px; color: var(--tone-fg); }
+.pr .title { font-size: var(--text-body-size-medium); font-weight: var(--base-text-weight-semibold); line-height: 20px; overflow-wrap: anywhere; }
+.meta, .relations { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--base-size-4) var(--base-size-8); margin-top: var(--base-size-4); color: var(--fgColor-muted); }
+.meta .branch { min-width: 0; background: var(--bgColor-muted); line-height: normal; overflow-wrap: anywhere; }   /* 青はリンクと選択だけに使う */
+
+/* ---------- バッジ。自分の作業だけ、StateLabel と同じように塗る(StateLabel は、色とアイコンと英語の読み上げが決まっているので使えない) */
+.badge { gap: var(--base-size-4); }
+.badge.me { border-color: var(--borderColor-danger-emphasis); background: var(--bgColor-danger-emphasis); color: var(--fgColor-onEmphasis); font-weight: var(--base-text-weight-semibold); }
+
+/* ---------- セッション */
+.session { max-width: 100%; min-width: 0; }
+button.session { min-width: 0; }
+button.session [data-component="buttonContent"] { flex: 0 1 auto; min-width: 0; }
+button.session [data-component="text"] { overflow: hidden; text-overflow: ellipsis; }
+.session.archived { display: flex; align-items: center; gap: var(--base-size-4); color: var(--fgColor-muted); }
+.session.archived > svg { flex: none; }
+.session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 767.98px) {
+  :root { --page-padding: var(--base-size-16); }
+  .segments { overflow-x: auto; }
+  .segments > ul { flex: 1 0 auto; }
+  .table .group { position: sticky; left: 0; }
+}
+/* 狭い画面や低い画面では、固定部分が場所を取りすぎるので、見出しだけを固定する */
+@media (max-width: 767.98px), (max-height: 599.98px) {
+  :root { --heading-top: 0px; }
+  .pinned { position: static; }
+}

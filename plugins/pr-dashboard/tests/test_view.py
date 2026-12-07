@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""static/view.js のテスト。node がなければ飛ばす。"""
+"""ui/src/view.js のテスト。node がなければ飛ばす。"""
 import json
 import os
+import pathlib
 import shutil
 import subprocess
 import unittest
 
-VIEW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "static", "view.js")
+VIEW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ui", "src", "view.js")
 NODE = shutil.which("node")
 
 
@@ -14,11 +15,12 @@ NODE = shutil.which("node")
 class View(unittest.TestCase):
     def js(self, expression, storage="throw new Error('使えない')"):
         """view.js を読み込んで式を評価する。storage は localStorage を返す関数の中身。"""
-        with open(VIEW, encoding="utf-8") as f:
-            code = f.read()
-        script = ("Object.defineProperty(globalThis, 'localStorage', {get() {%s}});\n%s\n"
-                  "console.log(JSON.stringify(%s));" % (storage, code, expression))
-        p = subprocess.run([NODE, "-"], input=script.encode(), capture_output=True, timeout=30)
+        names = "freshAlerts, loadSetting, notifyProblem, ownerChoices, saveSetting, splitScope"
+        script = ("import {%s} from %s;\n"
+                  "Object.defineProperty(globalThis, 'localStorage', {get() {%s}});\n"
+                  "console.log(JSON.stringify(%s));"
+                  % (names, json.dumps(pathlib.Path(VIEW).resolve().as_uri()), storage, expression))
+        p = subprocess.run([NODE, "--input-type=module", "-"], input=script.encode(), capture_output=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr.decode())
         return json.loads(p.stdout.decode())
 

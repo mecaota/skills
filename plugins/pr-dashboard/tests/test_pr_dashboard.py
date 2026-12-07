@@ -994,7 +994,7 @@ class Http(unittest.TestCase):
         return r.status, r.read().decode("utf-8")
 
     def test_pages(self):
-        for path in ("/", "/app.js", "/view.js", "/style.css", "/health"):
+        for path in ("/", "/app.js", "/style.css", "/health"):
             self.assertEqual(self.req("GET", path)[0], 200, path)
         for path in ("/../pr_dashboard.py", "/pr_dashboard.py"):
             self.assertEqual(self.req("GET", path)[0], 404, path)
