@@ -30,7 +30,6 @@
   --bgColor-attention-muted: #bb800926;
   --bgColor-default: #0d1117;
   --bgColor-disabled: #212830;
-  --bgColor-done-emphasis: #8957e5;
   --bgColor-muted: #151b23;
   --bgColor-neutral-muted: #656c7633;
   --bgColor-success-emphasis: #238636;
@@ -40,7 +39,6 @@
   --borderColor-attention-muted: #bb800966;
   --borderColor-default: #3d444d;
   --borderColor-disabled: #656c761a;
-  --borderColor-done-emphasis: #8957e5;
   --borderColor-emphasis: #656c76;
   --borderColor-muted: #3d444db3;
   --borderColor-neutral-emphasis: var(--borderColor-emphasis);
@@ -97,7 +95,6 @@
   --fgColor-attention: #d29922;
   --fgColor-default: #f0f6fc;
   --fgColor-disabled: #656c76;
-  --fgColor-done: #ab7df8;
   --fgColor-muted: #9198a1;
   --fgColor-neutral: #9198a1;
   --fgColor-onEmphasis: #ffffff;
@@ -278,11 +275,11 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .blankslate h2 { margin-block-end: var(--base-size-4); font: var(--text-title-shorthand-medium); text-wrap: balance; }
 .blankslate p { color: var(--fgColor-muted); font: var(--text-body-shorthand-large); text-wrap: balance; }
 
-/* ---------- 次に動く人の4色。黄=attention、緑=success、紫=done、灰=neutral */
+/* ---------- 次に動く人の4色。黄=attention、緑=success、青=accent、灰=neutral */
 .turn { margin-top: var(--base-size-24); }
 .turn.me { --tone-fg: var(--fgColor-attention); --tone-bar: var(--borderColor-attention-emphasis); }
 .turn.others { --tone-fg: var(--fgColor-success); --tone-bar: var(--borderColor-success-emphasis); }
-.turn.done { --tone-fg: var(--fgColor-done); --tone-bar: var(--borderColor-done-emphasis); }
+.turn.done { --tone-fg: var(--fgColor-accent); --tone-bar: var(--borderColor-accent-emphasis); }
 .turn.other { --tone-fg: var(--fgColor-neutral); --tone-bar: var(--borderColor-neutral-emphasis); }
 .turn > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--base-size-8); color: var(--tone-fg);
   position: sticky; top: calc(var(--heading-top) - 1px); z-index: 1;   /* 1px 重ねて、端数の隙間から下の行が見えないようにする */
@@ -343,7 +340,7 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 }
 .label.small { height: var(--base-size-20); padding: 0 var(--base-size-6); }
 .label.others { border-color: var(--bgColor-success-emphasis); color: var(--fgColor-success); }
-.label.done { border-color: var(--bgColor-done-emphasis); color: var(--fgColor-done); }
+.label.done { border-color: var(--bgColor-accent-emphasis); color: var(--fgColor-accent); }
 .label.other { border-color: var(--borderColor-muted); color: var(--fgColor-muted); }
 .label.me { padding: var(--base-size-4) var(--base-size-8); border: 0; background: var(--bgColor-attention-emphasis);
   box-shadow: var(--boxShadow-thin) var(--borderColor-attention-emphasis); color: var(--fgColor-onEmphasis); font-weight: var(--base-text-weight-semibold); line-height: 16px; }
