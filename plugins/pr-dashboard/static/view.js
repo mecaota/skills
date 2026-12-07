@@ -22,10 +22,11 @@ function saveSetting(key, value) {
 const ownerOf = (pr) => pr.repo.split("/")[0];
 
 // 一覧に含めるPR(shown)と、dependencies の除外で隠したPR(excluded)に分ける。
+// 送信していない自分のレビューがあるPR(pending)は、送信し忘れに気づけるように、隠さない。
 // owner が空なら、すべてのOrganizationを含める
 function splitScope(prs, owner, hideDependencies) {
   const owned = prs.filter((p) => !owner || ownerOf(p) === owner);
-  const hidden = (p) => hideDependencies && p.dependencies;
+  const hidden = (p) => hideDependencies && p.dependencies && !p.pending;
   return { shown: owned.filter((p) => !hidden(p)), excluded: owned.filter(hidden) };
 }
 
