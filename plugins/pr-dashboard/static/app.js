@@ -477,8 +477,11 @@ function render() {
   const busy = Boolean(data && data.refreshing && !connectionLost);
   $("refresh").setAttribute("aria-disabled", String(busy));   // disabled にすると、フォーカスが外れる
   $("refresh").classList.toggle("loading", busy);
+  // 警告の帯はスクロールすると隠れるので、固定部分にも失敗を出す
+  const failure = connectionLost || (data && data.error) ? "更新できませんでした・"
+    : data && data.problems.some((p) => p.kind === "failed") ? "一部を更新できませんでした・" : "";
   $("freshness").textContent = busy ? "更新中"
-    : data && data.fetched_at ? `${data.error ? "更新できませんでした・" : ""}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
+    : data && data.fetched_at ? `${failure}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
   const fixes = (prs || []).filter((p) => p.turn === "me").length;
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
