@@ -32,6 +32,9 @@ POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
 BACK_MIN_SEC = 30     # 画面に戻ったときに、前回の取得からこれだけたっていれば取得する
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
+CHECKS_TIMEOUT_SEC = 15   # 1回の待ち時間と、新たに読み始めるのをやめるまでの時間。 CI の内訳が読めなくても一覧は出せるので、長くは待たない
+CHECKS_SIZE = 10      # CI の内訳を、1回に読む PR の数。多いと GitHub 側で時間切れになる
+CHECKS_PAGES = 10     # CI の内訳を読むページ数の上限(1ページ100件)
 PAGE_SIZE = 50
 MAX_PAGES = 20        # GitHub の検索が返す上限(1000件)に合わせる
 SESSION_ID_RE = re.compile(r"local_[A-Za-z0-9-]{1,64}")
@@ -50,7 +53,7 @@ SEARCH_LIMIT = 1000   # GitHub の検索が返す上限
 # スレッドごとにコメントを取ると、1ページ50ポイントを超える(上限は毎時5000)。
 # 下書きのコメントは、自分の PENDING のレビューから数える
 PR_FIELDS = """
-      number title url isDraft updatedAt headRefName mergeable
+      id number title url isDraft updatedAt headRefName mergeable
       repository { nameWithOwner owner { __typename login } }
       headRepository { nameWithOwner }
       author { login __typename }
@@ -100,6 +103,22 @@ query($q: String!, $endCursor: String) {
 """
 NODES_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { %s } } }" % PR_FIELDS
 
+# CI の内訳。1つの PR の2ページ目から先も、このクエリで読む
+CHECKS_QUERY = """
+query($ids: [ID!]!, $endCursor: String) { nodes(ids: $ids) { ... on PullRequest {
+  id
+  statusCheckRollup { state contexts(first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes {
+      ... on CheckRun { name status conclusion startedAt checkSuite {
+        databaseId app { databaseId } workflowRun { event workflow { databaseId } }
+      } }
+      ... on StatusContext { state }
+    }
+  } }
+} } }
+"""
+
 
 # ------------------------------------------------------------ ステータス判定
 
@@ -133,6 +152,64 @@ _CHECK_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED",
                  "ACTION_REQUIRED", "STARTUP_FAILURE"}
 _CHECK_RUNNING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING",
                   "REQUESTED"}
+_CHECK_PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+
+
+def latest_checks(checks):
+    """やり直しで置き換わった古いチェックを除く。
+
+    GitHub は、同じコミットで同じワークフローが2回動くと、古いほうの結果も残し、
+    キャンセルされていれば全体を失敗とする。そこで、アプリ、ワークフロー、イベント、
+    名前が同じなら、最後に始まった check suite のものだけを使う。1つの suite の中では、GitHub が
+    再実行前の結果を除いている。同じ名前が残っていれば、別のジョブなので、すべて使う。
+
+    マトリックスの展開前にキャンセルされたジョブは、やり直しと名前が変わる。そこで、
+    ワークフローが動き直していれば、古いキャンセルは名前によらず除く。
+    """
+    def workflow(check):
+        suite = check["checkSuite"]
+        run = suite.get("workflowRun")
+        return ((suite.get("app") or {}).get("databaseId"),
+                (run["workflow"]["databaseId"], run["event"]) if run else None)
+
+    def started(check):
+        # ほぼ同時に作られた suite では、ID の順と動いた順が食い違うので、開始時刻で比べる
+        at = check["startedAt"] or ("" if check["conclusion"] else "9")   # 始まる前なら、最新とみなす
+        return at, check["checkSuite"]["databaseId"]
+
+    def newest(runs, key):
+        found = {}
+        for run in runs:
+            found[key(run)] = max(found.get(key(run), ("", 0)), started(run))
+        return lambda run: found[key(run)][1] == run["checkSuite"]["databaseId"]
+
+    runs = [c for c in checks if "checkSuite" in c]
+    # 先に名前で選ぶと、選んだキャンセルをあとで除いたときに、そのチェックの結果がなくなる
+    in_newest = newest(runs, workflow)
+    runs = [r for r in runs if r["conclusion"] != "CANCELLED" or not workflow(r)[1] or in_newest(r)]
+    is_latest = newest(runs, lambda r: (workflow(r), r["name"]))
+    return [c for c in checks if "checkSuite" not in c] + [r for r in runs if is_latest(r)]
+
+
+def settle_checks(state, checks):
+    """全体の結果 state を、置き換わった古いチェックを除いて決め直す。statusCheckRollup の形で返す。"""
+    latest = latest_checks(checks)
+    states = [c["state"] if "state" in c else c["conclusion"] or c["status"] for c in latest]
+    if len(latest) < len(checks):
+        if any(s in _CHECK_FAILED for s in states):
+            state = "FAILURE"
+        elif any(s in _CHECK_RUNNING for s in states):
+            state = "PENDING"
+        elif all(s in _CHECK_PASSED for s in states):
+            state = "SUCCESS"
+    return {"state": state, "contexts": {
+        "checkRunCountsByState": [{"state": s, "count": 1} for s in states]}}
+
+
+def has_failed_checks(node):
+    contexts = (node.get("statusCheckRollup") or {}).get("contexts") or {}
+    return any(row.get("count") and row.get("state") in _CHECK_FAILED
+               for row in contexts.get("checkRunCountsByState") or [])
 
 
 def ci_status(node):
@@ -417,7 +494,7 @@ def classify_gh_error(code, stderr):
     return "other"
 
 
-def gh_graphql(query, fields, pick):
+def gh_graphql(query, fields, pick, timeout=GH_TIMEOUT_SEC):
     """クエリの結果から pick で取り出した値と、部分エラーがあったかを返す。"""
     gh = find_gh()
     if not gh:
@@ -427,7 +504,7 @@ def gh_graphql(query, fields, pick):
         cmd += ["-f", field]
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=GH_TIMEOUT_SEC, env=gh_env())
+                           timeout=timeout, env=gh_env())
     except FileNotFoundError:
         raise GhError("gh_missing")
     except subprocess.TimeoutExpired:
@@ -464,6 +541,64 @@ def run_gh_nodes(ids):
     return gh_graphql(NODES_QUERY, ["ids[]=" + i for i in ids], lambda data: list(data["nodes"]))
 
 
+def run_gh_checks(ids, cursor):
+    """PR ごとの CI の内訳の1ページを、{id: statusCheckRollup} で返す。"""
+    fields = ["ids[]=" + i for i in ids]
+    if cursor:
+        fields.append("endCursor=" + cursor)
+    nodes, had_errors = gh_graphql(CHECKS_QUERY, fields, lambda data: list(data["nodes"]), CHECKS_TIMEOUT_SEC)
+    if had_errors:   # 欠けた内訳で判定すると、失敗を見落とすことがある
+        raise GhError("other")
+    return {n["id"]: n["statusCheckRollup"] for n in nodes if n and n.get("statusCheckRollup")}
+
+
+def fetch_checks(nodes, query=run_gh_checks):
+    """失敗したチェックのある PR だけ、CI の内訳を読み、やり直しで置き換わったものを除く。
+
+    集計では、失敗がやり直しの前のものかがわからない。内訳を読めなければ、集計のまま残す。
+    """
+    failed = {}
+    for node in nodes:
+        if has_failed_checks(node):
+            failed.setdefault(node.get("id"), []).append(node)
+
+    deadline = time.monotonic() + CHECKS_TIMEOUT_SEC
+
+    def ask(ids, cursor):
+        if time.monotonic() > deadline:
+            raise GhError("offline")
+        return query(ids, cursor)
+
+    def read(pr_id, rollup):
+        page, checks = rollup["contexts"], []
+        for _ in range(CHECKS_PAGES):
+            checks += page["nodes"]
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            page = ask([pr_id], page["pageInfo"]["endCursor"])[pr_id]["contexts"]
+        else:
+            return
+        settled = settle_checks(rollup["state"], checks)
+        for node in failed[pr_id]:
+            node["statusCheckRollup"] = settled
+
+    def one(ids):
+        try:
+            rollups = ask(ids, None)
+        except Exception:   # 想定外の応答でも、ふつうの一覧は生かす
+            return
+        for pr_id, rollup in rollups.items():
+            try:
+                read(pr_id, rollup)
+            except Exception:
+                pass
+
+    ids = list(failed)
+    if ids:
+        with ThreadPoolExecutor(len(SEARCHES)) as pool:
+            list(pool.map(one, [ids[i:i + CHECKS_SIZE] for i in range(0, len(ids), CHECKS_SIZE)]))
+
+
 def fetch_search(terms, query=run_gh_query):
     """1つの検索の結果をすべて取得する。partial は、一部の PR が欠けているか。"""
     nodes, cursor, partial, viewer = [], None, False, None
@@ -483,7 +618,7 @@ def fetch_search(terms, query=run_gh_query):
     return {"viewer": viewer, "nodes": nodes, "partial": partial, "at": time.time()}
 
 
-def fetch_all(query=run_gh_query):
+def fetch_all(query=run_gh_query, checks=run_gh_checks):
     """({検索のキー: 結果}, {検索のキー: 失敗の種類}) を返す。"""
     def one(item):
         try:
@@ -500,6 +635,7 @@ def fetch_all(query=run_gh_query):
                 failures[key] = kind
             else:
                 groups[key] = group
+    fetch_checks([n for g in groups.values() for n in g["nodes"]], checks)
     return groups, failures
 
 
@@ -509,7 +645,7 @@ def organizations(groups):
     return sorted({o["login"] for o in owners if o.get("__typename") == "Organization"})
 
 
-def fetch_pending(org, known, scan=run_gh_scan, details=run_gh_nodes):
+def fetch_pending(org, known, scan=run_gh_scan, details=run_gh_nodes, checks=run_gh_checks):
     """Organization の open PR から、自分の Pending のレビューがあるものを取得する。
 
     known は、すでに取得していて、読み直さなくてよい PR の URL。
@@ -522,6 +658,7 @@ def fetch_pending(org, known, scan=run_gh_scan, details=run_gh_nodes):
         nodes, had_errors = details(ids[i:i + PAGE_SIZE])
         group["partial"] = group["partial"] or had_errors or not all(nodes)
         group["nodes"] += [n for n in nodes if n and has_pending(n)]
+    fetch_checks(group["nodes"], checks)
     return group
 
 
