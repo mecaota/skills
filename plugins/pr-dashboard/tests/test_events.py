@@ -57,6 +57,19 @@ class HookFilter(unittest.TestCase):
                         "gh api graphql -F query=@q.graphql", "gh api graphql --input q.json",
                         "cat > q <<'E'\nmutation { x }\nE\ngh api graphql -F query=@q",
                         "gh api graphql -f query=\"$(cat <<'E'\nmutation { x(a: \"b\") }\nE\n)\"",
+                        "gh api graphql -Fquery=@q", "gh api graphql --field=query=@q",
+                        # 引用符
+                        "gh api \"repos/o/r/pulls/1\" -X PATCH -f title=\"a\"",
+                        "gh api 'repos/o/r/pulls/1' -X PATCH -f 'state=closed'",
+                        "gh api \"repos/$R/issues/1/comments\" -f body=\"$B\"",
+                        "gh api -H \"Accept:x\" --method \"POST\" \"repos/o/r/x\"",
+                        "gh api repos/o/r/pulls/$(gh pr view --json number | jq .number)/x -f a=b",
+                        "gh api x 2>&1 -X POST", "x=\"$(gh api x -X POST)\"",
+                        "git -c user.name=\"A B\" push", "git -C . -c a=\"b\" push",
+                        "git -C \"$D\"/sub push", "git --git-dir=\"/a b\" push", "git -C /a\\ b push",
+                        "git -C $(git rev-parse --show-toplevel) push", "gh -R \"$O\"/r pr merge 1",
+                        "git subtree --prefix=a push", "gh --hostname h pr create",
+                        "cat <<E\nit's\nE\ngit push",
                         "gh api x --jq '.a | .b' -X PATCH", "gh api x -X GET; gh api y -X POST"):
             self.assertTrue(hook.should_refresh(bash(command)), command)
             self.assertTrue(hook.should_refresh(bash(command, "PostToolUseFailure")), command)
@@ -97,7 +110,8 @@ class HookFilter(unittest.TestCase):
     def test_long_command(self):
         started = time.monotonic()
         for text in ("git " + "-a " * 20000, "gh api " + "\"' " * 20000, "gh api x '" + "a\\" * 20000,
-                     "gh " + "-R a " * 20000, "gh api graphql " * 2000):
+                     "gh " + "-R a " * 20000, "git " + "-C " * 20000, "gh pr " + "-R " * 20000,
+                     "\\\"" * 20000, "$(" * 20000, "gh api x \"" + "'\" " * 20000, "gh api graphql " * 2000):
             hook.should_refresh(bash(text))
         self.assertLess(time.monotonic() - started, 3)
 

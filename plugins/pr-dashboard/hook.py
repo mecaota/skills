@@ -10,43 +10,59 @@ import os
 import re
 import sys
 
-ARG = r"""(?:"[^"]*"|'[^']*'|[^\s"'|;&]+)"""
-REPO = r"(?:\s+(?:-R|--repo)\s+%s|\s+-[^\s|;&]+)*\s+" % ARG   # サブコマンドの前に書ける -R o/r など
-CHANGES = re.compile(
+# サブコマンドの前に書けるオプション(-C /a や -R o/r など)
+OPTIONS = r"(?:\s+-[^\s|;&]+(?:\s+[^\s|;&-][^\s|;&]*)?)*\s+"
+CHANGES = re.compile((
     # git stash push や git commit -m "... push" を拾わないよう、サブコマンドの位置だけを見る
-    r"\bgit(?:\s+(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+" + ARG + r"|\s+-[^\s|;&]+)*"
-    r"\s+(?:push|send-pack|subtree\s+push)\b"
-    r"|\bgh" + REPO + r"(?:"
-    r"pr" + REPO + r"(?:create|new|edit|merge|close|reopen|ready|review|comment|update-branch|revert)"
-    # PR の番号を渡すと、issue のコマンドでも PR が変わる
-    r"|issue" + REPO + r"(?:edit|close|reopen|comment)"
-    r"|run" + REPO + r"(?:rerun|cancel|delete)|workflow" + REPO + r"run"
-    r"|label" + REPO + r"(?:edit|delete)|repo\s+(?:sync|archive|unarchive|delete|rename)"
-    r"|agent-task\s+create|stack\s+(?:push|submit|sync|merge|link|unstack)"
-    r"|auth\s+(?:switch|login|logout))(?![\w-])")
-# gh api の引数。引用符の中を除き、コマンドの区切り(| ; & 改行)で終わる
-GH_API = re.compile(r"""\bgh\s+api\b((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^|;&\n"'\\])*)""", re.S)
-METHOD = re.compile(r"\s(?:-[a-z]*X[\s=]*|--method[\s=]+)[\"']?([A-Za-z]+)")
+    r"\bgit{o}(?:push|send-pack|subtree{o}push)\b"
+    r"|\bgh{o}(?:"
+    r"pr{o}(?:create|new|edit|merge|close|reopen|ready|review|comment|update-branch|revert)"
+    r"|issue{o}(?:edit|close|reopen|comment)"   # PR の番号を渡すと、PR が変わる
+    r"|run{o}(?:rerun|cancel|delete)|workflow{o}run|label{o}(?:edit|delete)"
+    r"|repo\s+(?:sync|archive|unarchive|delete|rename)|agent-task\s+create"
+    r"|stack\s+(?:push|submit|sync|merge|link|unstack)"
+    r"|auth\s+(?:switch|login|logout))(?![\w-])").replace("{o}", OPTIONS))
+QUOTED = re.compile(r"""\\.|"((?:\\.|[^"\\])*)"|'([^']*)'|\$\(([^()]*)\)""", re.S)
+GH_API = re.compile(r"\bgh\s+api\b([^|;&\n]*)")
+METHOD = re.compile(r"\s(?:-[a-z]*X[\s=]*|--method[\s=]+)([A-Za-z]+)")
 FIELDS = re.compile(r"\s(?:-i?[fF]|--field\b|--raw-field\b|--input\b)")
-# 内容がファイルにあって、読み取りか変更かがわからない graphql
-UNSEEN = re.compile(r"\s[\"']?query=@|\s--input\b")
 
 
-def writes_by_api(command):
-    """gh api で、読み取り以外をしているか。"""
-    for m in GH_API.finditer(command):
-        # 空白を含む引用(本文や jq の式)は、オプションと読み違えるので除く
-        args = re.sub(r""""[^"]*\s[^"]*"|'[^']*\s[^']*'""", "", m.group(1))
-        if re.search(r"\s[\"']?graphql\b", args):
-            # graphql はいつも POST なので、内容で見分ける。変数やヒアドキュメントに書くこともある
-            if re.search(r"\bmutation\b", command) or (UNSEEN.search(args) and "<<" not in command):
-                return True
-            continue
-        method = METHOD.search(args)
-        # メソッドを書かずに -f などを付けると、gh は POST にする
-        if method.group(1).upper() != "GET" if method else FIELDS.search(args):
-            return True
-    return False
+def flatten(command, depth=4):
+    """引用と $(...) を1語に置き換えたコマンドと、その中身(bash -c の引数など)を順に返す。"""
+    inner = []
+
+    def replace(m):
+        text = next((g for g in m.groups() if g is not None), None)
+        if text is None or not (m.group(3) is not None or re.search(r"[\s|;&]", text)):
+            return "_" if text is None else text
+        inner.append(text)
+        return "_"
+
+    yield re.sub(r"\d?>&\d", "", QUOTED.sub(replace, command))
+    if depth:
+        for text in inner:
+            yield from flatten(text, depth - 1)
+
+
+def writes_by_api(args, whole):
+    """gh api の引数(args)が、読み取り以外か。whole はコマンドの全体。"""
+    if re.search(r"\sgraphql\b", args):
+        # graphql はいつも POST なので、内容で見分ける。変数やヒアドキュメントに書くこともある。
+        # 内容がファイルにあってわからなければ、変更とみなす
+        return bool(re.search(r"\bmutation\b", whole)
+                    or (re.search(r"query=@|\s--input\b", args)
+                        and not re.search(r"<<(?!<)", whole)))
+    method = METHOD.search(args)
+    # メソッドを書かずに -f などを付けると、gh は POST にする
+    return method.group(1).upper() != "GET" if method else bool(FIELDS.search(args))
+
+
+def changes_pr(command):
+    command = command.replace("\\\n", " ")
+    return bool(CHANGES.search(command)) or any(
+        CHANGES.search(text) or any(writes_by_api(args, command) for args in GH_API.findall(text))
+        for text in flatten(command))
 
 
 def should_refresh(event):
@@ -59,8 +75,7 @@ def should_refresh(event):
                      event["tool_name"]):
         return True   # PR を変える MCP のツール。hooks.json の matcher で絞ってある
     # 失敗したコマンドでも、その前半の push は済んでいることがある
-    command = event["tool_input"]["command"].replace("\\\n", " ")
-    return bool(CHANGES.search(command)) or writes_by_api(command)
+    return changes_pr(event["tool_input"]["command"])
 
 
 def main():
