@@ -7,9 +7,11 @@
 <title>PR ダッシュボード</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<script src="/view.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
+<div id="pinned" class="pinned">
 <header class="top">
   <h1>PR</h1>
   <label id="search-box" class="text-input">
@@ -20,10 +22,18 @@
   <button id="refresh" class="btn" type="button">
     <svg aria-hidden="true" class="idle" width="16" height="16" viewBox="0 0 16 16"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>
     <svg class="spinner" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" stroke="currentColor" stroke-opacity="0.25" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="M15 8a7.002 7.002 0 00-7-7" stroke="currentColor" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
-    再取得
+    更新
   </button>
 </header>
+<div id="scope" class="scope" role="group" aria-label="一覧に含めるPR" hidden>
+  <label class="owner">Organization
+    <span class="select"><select id="owner"></select><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="m4.427 7.427 3.396 3.396a.25.25 0 0 0 .354 0l3.396-3.396A.25.25 0 0 0 11.396 7H4.604a.25.25 0 0 0-.177.427Z"/></svg></span>
+  </label>
+  <label class="checkbox"><input id="hide-dependencies" type="checkbox" checked>dependencies を除外</label>
+  <span id="excluded" class="excluded"></span>
+</div>
 <ul id="relations" class="segmented" aria-label="自分との関係で絞り込む"></ul>
+</div>
 <div id="filters" class="filters" role="group" aria-label="状態で絞り込む"></div>
 <div role="status">
   <section id="notice" class="banner" aria-labelledby="notice-title" hidden>

@@ -28,8 +28,6 @@ URL = "http://127.0.0.1:%d/" % PORT
 SESSIONS_DIR = os.environ.get("PR_DASH_SESSIONS_DIR") or os.path.join(
     HOME, "Library", "Application Support", "Claude", "claude-code-sessions")
 STALE_DAYS = 30       # これより長く更新がない PR は、一覧の最後に回す
-REFRESH_SEC = 60      # 画面が開いている間、GitHub を読み直す間隔
-MIN_REFRESH_SEC = 5   # 手動更新の最短間隔
 POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
@@ -62,6 +60,7 @@ query($q: String!, $endCursor: String) {
       headRepository { nameWithOwner }
       author { login __typename }
       assignees(first: 20) { nodes { login } }
+      labels(first: 100) { nodes { name } }
       totalCommentsCount
       reviewDecision
       latestOpinionatedReviews(first: 50) { nodes { state author { login } } }
@@ -191,7 +190,7 @@ def is_answered(node):
     return bool(asked) and asked <= pending
 
 
-# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(完了) / other(その他)
+# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(リリース待ち) / other(その他)
 TURNS = {
     "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
     "waiting": "others", "replied": "others",
@@ -286,6 +285,8 @@ def normalize_pr(node, viewer, found):
         "branch": node["headRefName"],
         "author": author or "ghost",   # 退会したユーザーは、GitHub でも ghost と表示される
         "bot": (node.get("author") or {}).get("__typename") == "Bot",
+        "dependencies": any((x.get("name") or "").lower() == "dependencies"
+                            for x in _nodes(node.get("labels"))),
         "relations": relations,
         "my_review": my_review(node, viewer, found),
         "draft": bool(node["isDraft"]),
@@ -464,7 +465,7 @@ def merge_groups(groups):
 
 
 class PrCache:
-    """GitHub の結果を持ち、古くなったら裏で1本だけ読み直す。"""
+    """GitHub の結果を持ち、必要なときに裏で1本だけ読み直す。時間が経っただけでは読み直さない。"""
 
     def __init__(self, fetch=fetch_all):
         self._fetch = fetch
@@ -473,6 +474,8 @@ class PrCache:
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
         self._poking = False
         self._running = False
+        self._redo = False    # 取得中に更新ボタンが押されたか
+        self._shown = False   # 画面に一度でも渡したか
         self._tried_at = None
         self._groups = {}
         self._prs = None
@@ -481,10 +484,17 @@ class PrCache:
         self._error = None
 
     def snapshot(self, force=False):
+        """今の結果を返す。GitHub を読むのは、起動後の最初の表示と、更新ボタン(force)だけ。
+
+        失敗しても自動ではやり直さない。画面に理由を出し、更新ボタンに任せる。
+        """
         with self._lock:
-            age = None if self._tried_at is None else time.monotonic() - self._tried_at
-            limit = MIN_REFRESH_SEC if force else REFRESH_SEC
-            if not self._running and (age is None or age >= limit):
+            # 画面を開く前にイベントで取得していても、古いことがあるので、最初の表示では取得する
+            wanted = force or not self._shown
+            self._shown = True
+            if force and self._running:
+                self._redo = True   # 押す前に始まった取得には、最新の変化が入っていないことがある
+            elif wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
             return {"prs": self._prs, "problems": self._problems,
@@ -527,7 +537,12 @@ class PrCache:
             self._refresh()
 
     def _refresh(self):
-        groups, failures, prs = {}, {}, None
+        while self._refresh_once():
+            pass
+
+    def _refresh_once(self):
+        """1回取得する。続けてもう1回取得するなら True を返す。"""
+        # ロックの中で例外が出ると取得中のまま止まるので、計算はすべて try の中で済ませる
         try:
             groups, failures = self._fetch()
             # 失敗した検索は、前回の結果を残す(gh のアカウントを切り替えたときを除く)
@@ -535,18 +550,20 @@ class PrCache:
             merged = {k: g for k, g in self._groups.items() if g["viewer"] in viewers}
             merged.update(groups)
             prs = merge_groups(merged)
+            problems = search_problems(merged, groups, failures) if groups else []
+            # 1つも取得できなかったときだけ、全体の失敗にする
+            error = None if groups else GhError(next(iter(failures.values()))).as_dict()
         except Exception:   # 想定外の応答でも、画面を「読み込み中」のまま止めない
-            groups, failures = {}, {"author": "other"}
+            error = GhError("other").as_dict()
         with self._lock:
-            self._running = False
+            redo = self._running = self._redo
+            self._redo = False
             self._tried_at = time.monotonic()
-            if not groups:   # すべて失敗
-                self._error = GhError(next(iter(failures.values()))).as_dict()
-                return
-            self._error = None
-            self._problems = search_problems(merged, groups, failures)
-            self._groups, self._prs = merged, prs
-            self._fetched_at = time.time()
+            self._error = error
+            if not error:
+                self._groups, self._prs, self._problems = merged, prs, problems
+                self._fetched_at = time.time()
+            return redo
 
 
 def search_problems(merged, groups, failures):
@@ -711,6 +728,7 @@ VERSION = json.loads(_read(".claude-plugin", "plugin.json").decode("utf-8"))["ve
 STATIC = {
     "/": (_read("static", "index.html"), "text/html; charset=utf-8"),
     "/app.js": (_read("static", "app.js"), "text/javascript; charset=utf-8"),
+    "/view.js": (_read("static", "view.js"), "text/javascript; charset=utf-8"),
     "/style.css": (_read("static", "style.css"), "text/css; charset=utf-8"),
 }
 CACHE = PrCache()

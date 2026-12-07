@@ -15,7 +15,7 @@ const TURNS = [
     ["waiting", "レビュー・CI待ち", "自分のPRのうち、レビューかCIの結果を待っているもの"],
     ["replied", "作成者の対応待ち", "自分が変更依頼かコメントをした、他の人のPR"],
   ]],
-  ["done", "作業完了", [
+  ["done", "リリース待ち", [
     ["approved", "マージできそう", "自分のPRのうち、承認済みで、対応することがないもの"],
     ["reviewed", "自分が承認済み", "自分が承認した、他の人のPR"],
   ]],
@@ -24,7 +24,7 @@ const TURNS = [
     ["stale", "しばらく更新なし", "30日以上更新がないPR"],
   ]],
 ];
-const LANE_LIMIT = 8;   // これより多い区分は、畳んで表示する
+const LANE_LIMIT = 8;   // 1つの区分で、はじめに表示する件数
 const RELATIONS = {
   author: "自分が作成",
   reviewer: "レビュー担当",
@@ -87,6 +87,12 @@ const ICONS = {
   ],
   "check-circle": [
     "M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm1.5 0a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm10.28-1.72-4.5 4.5a.75.75 0 0 1-1.06 0l-2-2a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l1.47 1.47 3.97-3.97a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Z",
+  ],
+  "chevron-down": [
+    "M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z",
+  ],
+  "chevron-right": [
+    "M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z",
   ],
   "circle-slash": [
     "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM3.965 13.096a6.5 6.5 0 0 0 9.131-9.131ZM1.5 8a6.474 6.474 0 0 0 1.404 4.035l9.131-9.131A6.499 6.499 0 0 0 1.5 8Z",
@@ -151,7 +157,10 @@ const ICONS = {
 let data = null;
 let relation = "all";
 let filter = "all";
-const expanded = new Set();
+const expanded = new Set();   // 全件を表示している区分
+const folded = new Set(loadSetting("folded", Array.isArray, []));   // 畳んでいるまとまり(TURNS のキー)
+let owner = loadSetting("owner", (v) => typeof v === "string", "");   // 空なら、すべて
+let hideDependencies = loadSetting("hide-dependencies", (v) => typeof v === "boolean", true);
 let lastBoard = "";
 let connectionLost = false;
 let actionError = "";
@@ -173,6 +182,13 @@ function ago(ms) {
   if (day < 30) return `${day}日前`;
   if (day < 365) return `${Math.floor(day / 30)}か月前`;
   return `${Math.floor(day / 365)}年前`;
+}
+
+// 今日なら時刻だけ、ほかの日なら日付も付ける
+function clock(ms) {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.getMonth() + 1}/${at.getDate()} ${time}`;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -297,6 +313,22 @@ function renderFilters(prs) {
   renderFilterRow("filters", FILTERS, filter, related, (key) => { filter = key; });
 }
 
+function renderOwners(prs) {
+  const more = data && data.problems.length ? "+" : "";
+  const choices = ownerChoices(prs, owner, hideDependencies);
+  const key = JSON.stringify([choices, more]);
+  if ($("owner").dataset.choices !== key) {   // 開いている途中の選択肢を、むやみに作り直さない
+    $("owner").dataset.choices = key;
+    $("owner").replaceChildren(...choices.map(([name, count]) => {
+      const option = el("option", "", `${name || "すべて"}(${count}${more}件)`);
+      option.value = name;
+      return option;
+    }));
+  }
+  $("owner").value = owner;
+  $("owner").classList.toggle("active", owner !== "");
+}
+
 function laneRows(key, name, hint, items, showAll) {
   const open = showAll || expanded.has(key) || items.length <= LANE_LIMIT;
   const heading = el("th", "group", el("strong", "", name), el("span", "", `${items.length}件`),
@@ -306,7 +338,7 @@ function laneRows(key, name, hint, items, showAll) {
     el("tbody", "", ...(open ? items : items.slice(0, LANE_LIMIT)).map(row))];
   if (!showAll && items.length > LANE_LIMIT) {
     const more = el("button", "btn small invisible", icon(open ? "fold" : "unfold"),
-      open ? "折りたたむ" : `ほか${items.length - LANE_LIMIT}件を表示`);
+      open ? `はじめの${LANE_LIMIT}件だけを表示` : `ほか${items.length - LANE_LIMIT}件を表示`);
     more.type = "button";
     more.dataset.key = `more ${key}`;
     more.setAttribute("aria-expanded", String(open));
@@ -320,23 +352,55 @@ function laneRows(key, name, hint, items, showAll) {
   return bodies.map((b) => withRole(b, "rowgroup"));
 }
 
+// まとまりの見出し。畳んでいても、条件に合うPRがあることがわかるようにする
+function turnHeading(turn, label, total, narrowed) {
+  const open = !folded.has(turn);
+  const button = el("button", "", icon(open ? "chevron-down" : "chevron-right"), label, el("span", "counter", String(total)));
+  button.type = "button";
+  button.dataset.key = `turn ${turn}`;
+  button.setAttribute("aria-expanded", String(open));
+  button.addEventListener("click", () => {
+    if (!folded.delete(turn)) folded.add(turn);
+    saveSetting("folded", [...folded]);
+    const top = button.getBoundingClientRect().top;
+    render();
+    // 固定中の見出しを畳んでも、その見出しが同じ位置に見えるようにする
+    const next = document.querySelector(`#turn-${turn} button`);
+    if (next) window.scrollBy({ top: next.getBoundingClientRect().top - top, behavior: "instant" });
+  });
+  const heading = el("h2", "", button,
+    !open && narrowed ? el("span", "detail", `条件に合うPRが${total}件あります`) : null);
+  heading.id = `turn-${turn}`;
+  return heading;
+}
+
 function message(title, text, name = "git-pull-request") {
   return el("div", "blankslate", el("span", "icon", icon(name, 24)), el("h2", "", title), text ? el("p", "", text) : null);
 }
 
-function boardContent(prs) {
+// 一覧から外しているPRの説明。0件のときに「PRがない」と誤解されないようにする
+function scopeNote({ excluded }) {
+  return (owner ? `Organizationを「${owner}」に絞り込んでいます。` : "")
+    + (excluded.length ? `dependenciesのPRを${excluded.length}件除外しています。` : "");
+}
+
+// all は取得したすべてのPR、scope は一覧に含めるPR(splitScope の結果)
+function boardContent(all, scope) {
+  const prs = all && scope.shown;
   if (!prs) {
     if (data && data.error) return [message("PRを取得できませんでした",
-      `${data.error.message}解決したら「再取得」を押してください。`, "alert")];
+      `${data.error.message}解決したら「更新」を押してください。`, "alert")];
     if (connectionLost) return [message("ダッシュボードに接続できません", "", "alert")];
     return [message("PRを読み込んでいます", "")];
   }
-  if (!prs.length && data.problems.length) {
+  if (!all.length && data.problems.length) {
     return [message("PRの一覧が不完全です", "取得できた範囲には、オープン中のPRはありません。", "alert")];
   }
-  if (!prs.length) {
+  if (!all.length) {
     return [message("オープン中のPRはありません", "自分が作成したPRや、レビュー担当・アサインになったPRが、ここに並びます。")];
   }
+  const note = scopeNote(scope);
+  if (!prs.length) return [message("表示するPRはありません", `${note}${owner ? "Organizationを「すべて」にすると、ほかのPRも表示します。" : ""}`, "search")];
   const match = FILTERS.find((f) => f[0] === filter)[2];
   const related = RELATION_FILTERS.find((f) => f[0] === relation)[2];
   const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -344,12 +408,12 @@ function boardContent(prs) {
     const text = `${p.title} ${p.repo}#${p.number} ${p.branch} ${p.author}`.toLowerCase();
     return match(p) && related(p) && words.every((w) => text.includes(w));
   });
-  if (!shown.length) return [message("条件に合うPRはありません", "絞り込みを変えてください。", "search")];
+  if (!shown.length) return [message("条件に合うPRはありません", `絞り込みを変えてください。${note}`, "search")];
   const groups = TURNS.map(([turn, label, lanes]) => {
     const total = shown.filter((p) => p.turn === turn).length;
     if (!total) return null;
-    const heading = el("h2", "", label, el("span", "counter", String(total)));
-    heading.id = `turn-${turn}`;
+    const heading = turnHeading(turn, label, total, filter !== "all" || relation !== "all" || words.length > 0);
+    if (folded.has(turn)) return el("section", `turn ${turn}`, heading);
     const columns = ["PR", "レビュー", "CI", "コメント", "Claudeセッション"]
       .map((t) => withRole(el("th", "", t), "columnheader", { scope: "col" }));
     const table = el("table", "table",
@@ -363,7 +427,7 @@ function boardContent(prs) {
     scroll.dataset.label = heading.id;
     return el("section", `turn ${turn}`, heading, scroll);
   }).filter(Boolean);
-  if (filter === "all" && relation === "all" && !words.length && !data.problems.length
+  if (filter === "all" && relation === "all" && !owner && !words.length && !data.problems.length
       && !prs.some((p) => p.turn === "me")) {
     const old = prs.filter((p) => p.lane === "stale"
       && (awaitsMe(p) || (isMine(p) && p.problem))).length;
@@ -371,29 +435,37 @@ function boardContent(prs) {
     title.id = "clear-title";
     groups.unshift(withRole(el("section", "banner success", el("div", "icon", icon("check-circle")),
       el("div", "content", title, el("p", "", "自分の作業が必要なPRはありません。",
-        old ? `「しばらく更新なし」には、対応やレビューを待っているPRが${old}件あります。` : ""))),
+        old ? `「しばらく更新なし」には、対応やレビューを待っているPRが${old}件あります。` : "", note))),
     "region", { "aria-labelledby": title.id }));
   }
   return groups;
 }
 
 function render() {
-  const prs = data && data.prs;
-  renderFilters(prs || []);
-  $("relations").hidden = $("filters").hidden = $("search-box").hidden = !(prs && prs.length);
+  const all = data && data.prs;
+  const scope = splitScope(all || [], owner, hideDependencies);
+  const prs = all && scope.shown;   // 件数や一覧には、除外したあとのPRだけを使う
+  renderFilters(scope.shown);
+  renderOwners(all || []);
+  for (const id of ["scope", "relations", "filters", "search-box"]) $(id).hidden = !(all && all.length);
+  $("hide-dependencies").checked = hideDependencies;
+  $("excluded").textContent = scope.excluded.length ? `${scope.excluded.length}件を除外中` : "";
 
   const notices = [];
   if (connectionLost) notices.push("ダッシュボードのサーバーが止まっています。新しいClaudeセッションを開くと起動します。");
   if (actionError) notices.push(actionError);
-  if (data && data.error && prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。`);
+  if (data && data.error && prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。解決したら「更新」を押してください。`);
   if (data) {
+    let failed = false;
     for (const p of data.problems) {
       if (p.kind === "partial") {
         notices.push(`「${p.label}」の一部を取得できませんでした。組織のSSO認可などを確認してください。`);
       } else {
+        failed = true;
         notices.push(`「${p.label}」を取得できませんでした。${p.previous ? `前回の内容${p.partial ? "(一部が欠けています)" : ""}を表示しています。` : "一覧には含まれていません。"}${p.message}`);
       }
     }
+    if (failed && !data.error) notices.push("解決したら「更新」を押してください。");
   }
   $("notice").hidden = !notices.length;
   const noticeText = notices.join("\n");
@@ -402,23 +474,26 @@ function render() {
     $("notice-text").replaceChildren(...notices.map((t) => el("p", "", t)));
   }
 
-  const busy = Boolean(data && data.refreshing);
+  const busy = Boolean(data && data.refreshing && !connectionLost);
   $("refresh").setAttribute("aria-disabled", String(busy));   // disabled にすると、フォーカスが外れる
   $("refresh").classList.toggle("loading", busy);
-  $("freshness").textContent = data && data.refreshing ? "更新中"
-    : data && data.fetched_at ? `${ago(data.fetched_at * 1000)}に取得`.replace("今に", "今") : "";
+  // 警告の帯はスクロールすると隠れるので、固定部分にも失敗を出す
+  const failure = connectionLost || (data && data.error) ? "更新できませんでした・"
+    : data && data.problems.some((p) => p.kind === "failed") ? "一部を更新できませんでした・" : "";
+  $("freshness").textContent = busy ? "更新中"
+    : data && data.fetched_at ? `${failure}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
   const fixes = (prs || []).filter((p) => p.turn === "me").length;
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
-  const key = JSON.stringify([prs, data && data.error, data && data.problems, connectionLost, relation, filter,
-    [...expanded],
+  const key = JSON.stringify([all, owner, hideDependencies, data && data.error, data && data.problems, connectionLost, relation, filter,
+    [...expanded], [...folded],
     $("search").value, Math.floor(Date.now() / 60000)]);
   if (key === lastBoard) return;
   lastBoard = key;
   const active = document.activeElement;
   const back = active && active.closest("#board") ? active.dataset.key : null;
-  $("board").replaceChildren(...boardContent(prs));
+  $("board").replaceChildren(...boardContent(all, scope));
   markScrollable();
   if (back) {
     const target = [...$("board").querySelectorAll("a,button")].find((n) => n.dataset.key === back);
@@ -475,7 +550,21 @@ async function openSession(id) {
 $("refresh").addEventListener("click", () => {
   if ($("refresh").getAttribute("aria-disabled") !== "true") poll(true);
 });
+$("owner").addEventListener("change", (event) => {
+  owner = event.target.value;
+  saveSetting("owner", owner);
+  render();
+});
+$("hide-dependencies").addEventListener("change", (event) => {
+  hideDependencies = event.target.checked;
+  saveSetting("hide-dependencies", hideDependencies);
+  render();
+});
 window.addEventListener("resize", markScrollable);
+// まとまりの見出しを、上部の固定部分のすぐ下に付けるため
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--pinned-height", `${$("pinned").getBoundingClientRect().height}px`);
+}).observe($("pinned"), { box: "border-box" });
 $("search").addEventListener("input", render);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(false); });
 poll(false);
