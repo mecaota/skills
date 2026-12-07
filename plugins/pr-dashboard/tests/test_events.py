@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -36,14 +37,58 @@ class HookFilter(unittest.TestCase):
                         "gh api repos/o/r/pulls -F draft=true", "gh api x --field a=b",
                         "gh api x --raw-field=a=b", "gh api x --input - <<'E'\n{}\nE",
                         "gh api 'repos/o/r/x?a=1&b=2' -X POST", "gh api \"x?a=1&b=2\" -XDELETE",
-                        "gh api graphql -f query='\nmutation { x }'"):
+                        "gh api graphql -f query='\nmutation { x }'",
+                        # レビュアー、アサイン、ラベル、下書き
+                        "gh pr edit 1 --remove-reviewer example-org/team",
+                        "gh pr -R o/r edit 1 --add-assignee @me", "gh --repo=o/r pr ready 1 --undo",
+                        "gh issue edit 1 --add-label dependencies", "gh issue close 1",
+                        "gh api --method DELETE repos/o/r/pulls/1/requested_reviewers -f 'reviewers[]=a'",
+                        "gh api repos/o/r/pulls/1/requested_reviewers -f 'reviewers[]=a'",
+                        "gh api repos/o/r/pulls/1/reviews/2/dismissals -X PUT -f message='a b'",
+                        "gh workflow run ci.yml", "gh run delete 1", "gh stack submit",
+                        "gh auth switch", "gh repo sync o/r",
+                        # 呼び出し方
+                        "/opt/homebrew/bin/gh pr edit 1 --add-reviewer a", "env A=1 gh pr ready",
+                        "bash -c 'git push'", "bash -c 'gh api x -X POST'", "x=$(gh pr create)",
+                        "git -C \"/a b\" push", "git -c a.b=c --no-pager push", "git subtree push -P a",
+                        "for i in 1 2; do gh pr edit $i --add-reviewer a; done",
+                        # gh api graphql の書き方
+                        "Q='mutation { x }'; gh api graphql -f query=\"$Q\"",
+                        "gh api graphql -F query=@q.graphql", "gh api graphql --input q.json",
+                        "cat > q <<'E'\nmutation { x }\nE\ngh api graphql -F query=@q",
+                        "gh api graphql -f query=\"$(cat <<'E'\nmutation { x(a: \"b\") }\nE\n)\"",
+                        "gh api graphql -Fquery=@q", "gh api graphql --field=query=@q",
+                        # 引用符
+                        "gh api \"repos/o/r/pulls/1\" -X PATCH -f title=\"a\"",
+                        "gh api 'repos/o/r/pulls/1' -X PATCH -f 'state=closed'",
+                        "gh api \"repos/$R/issues/1/comments\" -f body=\"$B\"",
+                        "gh api -H \"Accept:x\" --method \"POST\" \"repos/o/r/x\"",
+                        "gh api repos/o/r/pulls/$(gh pr view --json number | jq .number)/x -f a=b",
+                        "gh api x 2>&1 -X POST", "x=\"$(gh api x -X POST)\"",
+                        "git -c user.name=\"A B\" push", "git -C . -c a=\"b\" push",
+                        "git -C \"$D\"/sub push", "git --git-dir=\"/a b\" push", "git -C /a\\ b push",
+                        "git -C $(git rev-parse --show-toplevel) push", "gh -R \"$O\"/r pr merge 1",
+                        "git subtree --prefix=a push", "gh --hostname h pr create",
+                        "cat <<E\nit's\nE\ngit push",
+                        "cat <<E\nit's\nE\ngh api 'repos/o/r/issues/1/comments' -F body=@b",
+                        "# don't\ngh api -H 'Accept: x' repos/o/r/pulls/1 -X PATCH",
+                        "gh api x --jq '.a | .b' -X PATCH", "gh api x -X GET; gh api y -X POST"):
             self.assertTrue(hook.should_refresh(bash(command)), command)
             self.assertTrue(hook.should_refresh(bash(command, "PostToolUseFailure")), command)
 
     def test_other_commands(self):
         for command in ("git status", "git pull", "git stash list; echo push", "gh pr view 1",
                         "gh pr list", "gh pr checks", "gh run watch", "gh api repos/o/r/pulls",
-                        "gh api graphql -f query='query { x }'", "ls", ""):
+                        "gh api graphql -f query='query { x }'", "ls", "",
+                        "git stash push -m x", "git commit -m 'fix push'", "git log --grep push",
+                        "git fetch && git rebase origin/main", "gh pr diff 1", "gh pr checkout 1",
+                        "gh issue view 1", "gh issue list", "gh run view 1", "gh run list",
+                        "gh workflow list", "gh label list", "gh auth status", "gh stack view",
+                        "gh repo view", "gh search prs --review-requested=@me",
+                        "gh api -X GET search/issues -f q=x", "gh api --method get x -F a=1",
+                        "gh api x | cut -f1", "gh api x > a; rm -f a", "gh api x && curl -X POST y",
+                        "gh api x --jq '.a | select(.b == \" -f \")'",
+                        "gh api graphql -F query=@q <<'E'\nquery { x }\nE"):
             self.assertFalse(hook.should_refresh(bash(command)), command)
 
     def test_prompt(self):
@@ -58,6 +103,19 @@ class HookFilter(unittest.TestCase):
             "hook_event_name": "PostToolUse", "tool_name": "mcp__x__create_pull_request"}))
         self.assertFalse(hook.should_refresh({"hook_event_name": "PreToolUse",
                                               "tool_name": "mcp__x__create_pull_request"}))
+
+    def test_other_shells(self):
+        for tool in ("Monitor", "mcp__terminal__run_in_terminal", "mcp__x__start_process"):
+            for command, expected in (("git push", True), ("git status", False)):
+                self.assertEqual(hook.should_refresh(dict(bash(command), tool_name=tool)), expected)
+
+    def test_long_command(self):
+        started = time.monotonic()
+        for text in ("git " + "-a " * 20000, "gh api " + "\"' " * 20000, "gh api x '" + "a\\" * 20000,
+                     "gh " + "-R a " * 20000, "git " + "-C " * 20000, "gh pr " + "-R " * 20000,
+                     "\\\"" * 20000, "$(" * 20000, "gh api x \"" + "'\" " * 20000, "gh api graphql " * 2000):
+            hook.should_refresh(bash(text))
+        self.assertLess(time.monotonic() - started, 3)
 
 
 class HookProcess(unittest.TestCase):
@@ -115,10 +173,33 @@ class HooksJson(unittest.TestCase):
         handlers = [h for groups in hooks.values() for g in groups for h in g["hooks"]]
         self.assertFalse([h for h in handlers if "args" in h])
         commands = [h["command"] for h in handlers if "hook.py" in h["command"]]
-        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 6)
+        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 9)
         p = subprocess.run(["/bin/sh", "-c", commands[0]], input=b"{}", capture_output=True,
                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=ROOT))
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+
+    def test_tools(self):
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        self.assertEqual(hooks["PostToolUse"], hooks["PostToolUseFailure"])
+        shells, tools = [re.compile(g["matcher"]) for g in hooks["PostToolUse"][1:]]
+        for name in ("create_pull_request", "update_pull_request", "update_pull_request_branch",
+                     "update_pull_request_draft_state", "merge_pull_request",
+                     "pull_request_review_write", "request_copilot_review",
+                     "request_pull_request_reviewers", "resolve_review_thread", "issue_write",
+                     "update_issue", "update_issue_assignees", "update_issue_labels",
+                     "add_issue_comment", "actions_run_trigger", "push_files"):
+            for server in ("github", "2851d491-5161", "plugin_engineering_github"):
+                self.assertTrue(tools.search("mcp__%s__%s" % (server, name)), name)
+        for name in ("pull_request_read", "list_pull_requests", "search_pull_requests", "issue_read",
+                     "list_issues", "get_file_contents", "actions_list", "get_job_logs",
+                     "update_issue_type", "get_status"):
+            self.assertFalse(tools.search("mcp__github__" + name), name)
+        self.assertTrue(tools.search("mcp__ccd_pr__set_auto_merge"))
+        self.assertFalse(tools.search("create_pull_request"))
+        for name, expected in (("Monitor", True), ("mcp__terminal__run_in_terminal", True),
+                               ("mcp__terminal__read_terminal", False)):
+            self.assertEqual(bool(shells.search(name)), expected, name)
 
     def test_async(self):
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
@@ -205,7 +286,57 @@ class Poke(unittest.TestCase):
         self.assertEqual(self.count, 3)   # 最初の表示でだけ、取得し直す
 
 
+    def test_back(self):
+        def back():
+            self.cache.snapshot(back=True)
+            self.idle()
+            return self.count
+        self.assertEqual(back(), 1)
+        self.assertEqual(back(), 1)   # 取得したばかり
+        with mock.patch.object(d, "BACK_MIN_SEC", 0):
+            self.assertEqual(back(), 2)
+            self.cache.snapshot()   # 画面が定期的に読むだけでは、取得しない
+            self.idle()
+            self.assertEqual(self.count, 2)
+
+    def test_stale_without_fetch(self):
+        """取得し直さなくても、30日たった PR は自分の作業から外れる。"""
+        pr = dict.fromkeys(("conflict", "answered", "unresolved", "has_reviewer", "my_review"))
+        pr.update(updated_at=d.datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  relations=["author"], draft=True, review="none", ci={"state": "none"})
+        self.cache._prs, self.cache._shown = [d.classify(pr)], True
+        self.assertEqual(self.cache.snapshot()["prs"][0]["turn"], "me")
+        with mock.patch.object(d, "STALE_DAYS", -1):
+            self.assertEqual(self.cache.snapshot()["prs"][0]["turn"], "other")
+        self.assertEqual(self.count, 0)
+
+    def test_back_during_fetch(self):
+        with mock.patch.object(d, "BACK_MIN_SEC", 0):
+            self.gate.clear()
+            for _ in range(5):   # 複数の画面や、重なったイベント
+                self.cache.snapshot(back=True)
+            self.gate.set()
+            self.idle()
+        self.assertEqual((self.count, self.most), (1, 1))
+
+
 class Endpoint(unittest.TestCase):
+    def test_back(self):
+        server = d.Server(("127.0.0.1", 0), d.Handler)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        empty = {"prs": None, "problems": [], "error": None}
+        with mock.patch.object(d.CACHE, "snapshot", return_value=empty) as snapshot:
+            for query, header in (("?back=1", "1"), ("", "1"), ("?back=1", "0")):
+                conn = d.http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                self.addCleanup(conn.close)
+                conn.request("GET", "/api/prs" + query, headers={"X-PR-Dashboard": header})
+                self.assertEqual(conn.getresponse().status, 200)
+        self.assertEqual(snapshot.call_args_list, [mock.call(force=False, back=True),
+                                                   mock.call(force=False, back=False)])
+
     def test_refresh(self):
         server = d.Server(("127.0.0.1", 0), d.Handler)
         port = server.server_address[1]
@@ -350,6 +481,8 @@ class Watch(unittest.TestCase):
         self.assertEqual((self.shown, self.changed.call_count), ([], 2))
         self.run_polls([], [note(1, 1, "subscribed", "Release"), note(2, 1, "mention", "Issue")])
         self.assertEqual((self.shown, self.changed.call_count), ([], 2))
+        self.run_polls([], [note(1, 1, "approval_requested", "WorkflowRun")])   # 知らない種類
+        self.assertEqual((self.shown, self.changed.call_count), ([], 3))
 
     def test_etag(self):
         self.assertEqual(self.run_polls([], (304, {"x-poll-interval": "120"}, ""), []),

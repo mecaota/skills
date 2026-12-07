@@ -560,9 +560,9 @@ async function announce(alerts) {
   });
 }
 
-async function load(force) {
+async function load(query) {
   try {
-    const res = await fetch(force ? "/api/prs?force=1" : "/api/prs",
+    const res = await fetch(`/api/prs${query}`,
       { headers: { "X-PR-Dashboard": "1" } });
     if (!res.ok) throw new Error(String(res.status));
     const next = await res.json();
@@ -577,12 +577,12 @@ async function load(force) {
 }
 
 let timer = 0;
-async function poll(force) {
+async function poll(query = "") {
   clearTimeout(timer);
-  await load(force);
+  await load(query);
   clearTimeout(timer);
   const wait = data && data.refreshing && !connectionLost ? 1000 : POLL_MS;
-  timer = setTimeout(() => poll(false), wait);
+  timer = setTimeout(() => poll(), wait);
 }
 
 async function openSession(id) {
@@ -597,7 +597,7 @@ async function openSession(id) {
 }
 
 $("refresh").addEventListener("click", () => {
-  if ($("refresh").getAttribute("aria-disabled") !== "true") poll(true);
+  if ($("refresh").getAttribute("aria-disabled") !== "true") poll("?force=1");
 });
 $("notify").addEventListener("click", toggleNotify);
 window.addEventListener("storage", (event) => {   // 別の画面で切り替えた
@@ -621,5 +621,9 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--pinned-height", `${$("pinned").getBoundingClientRect().height}px`);
 }).observe($("pinned"), { box: "border-box" });
 $("search").addEventListener("input", render);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(false); });
-poll(false);
+// 画面に戻ってきたら、取得を頼む。ブラウザでの自分の操作は、ほかに知る方法がないため。
+// 続けて頼んでも、取得するかどうかは、サーバーが前回の取得からの時間で決める
+const comeBack = () => { if (!document.hidden) poll("?back=1"); };
+document.addEventListener("visibilitychange", comeBack);
+window.addEventListener("focus", comeBack);
+poll(document.hidden ? "" : "?back=1");

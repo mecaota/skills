@@ -10,17 +10,64 @@ import os
 import re
 import sys
 
-# コマンドの区切りをまたがないように、[^|;&\n] で探す
-CHANGES = re.compile(
-    r"\bgit\b[^|;&\n]*\spush\b"
-    r"|\bgh\b[^|;&\n]*\spr\s+(?:create|new|edit|merge|close|reopen|ready|review|comment"
-    r"|update-branch|revert)\b"
-    r"|\bgh\b[^|;&\n]*\srun\s+(?:rerun|cancel)\b"
-    # URL の & や改行を含むことがあるので、gh api だけは区切りを見ない(余分な再取得は許す)
-    r"|\bgh\s+api\b[\s\S]*\s(?:-X[\s=]*|--method[\s=]+)[\"']?(?:POST|PUT|PATCH|DELETE)\b"
-    # -f などを付けると、gh は POST にする。graphql では読み取りにも付くので、下で mutation を探す
-    r"|\bgh\s+api\b(?!\s+graphql\b)[\s\S]*\s(?:-f|--field\b|--raw-field\b|--input\b)"
-    r"|\bgh\s+api\s+graphql\b[\s\S]*\bmutation\b", re.I)
+# サブコマンドの前に書けるオプション(-C /a や -R o/r など)
+OPTIONS = r"(?:\s+-[^\s|;&]+(?:\s+[^\s|;&-][^\s|;&]*)?)*\s+"
+CHANGES = re.compile((
+    # git stash push や git commit -m "... push" を拾わないよう、サブコマンドの位置だけを見る
+    r"\bgit{o}(?:push|send-pack|subtree{o}push)\b"
+    r"|\bgh{o}(?:"
+    r"pr{o}(?:create|new|edit|merge|close|reopen|ready|review|comment|update-branch|revert)"
+    r"|issue{o}(?:edit|close|reopen|comment)"   # PR の番号を渡すと、PR が変わる
+    r"|run{o}(?:rerun|cancel|delete)|workflow{o}run|label{o}(?:edit|delete)"
+    r"|repo\s+(?:sync|archive|unarchive|delete|rename)|agent-task\s+create"
+    r"|stack\s+(?:push|submit|sync|merge|link|unstack)"
+    r"|auth\s+(?:switch|login|logout))(?![\w-])").replace("{o}", OPTIONS))
+QUOTED = re.compile(r"""\\.|"((?:\\.|[^"\\])*)"|'([^']*)'|\$\(([^()]*)\)""", re.S)
+GH_API = re.compile(r"gh\s+api\b([^|;&\n)]*)")
+METHOD = re.compile(r"\s(?:-[a-z]*X[\s=]*|--method[\s=]+)([A-Za-z]+)")
+FIELDS = re.compile(r"\s(?:-i?[fF]|--field\b|--raw-field\b|--input\b)")
+
+
+def flatten(command, depth=4):
+    """引用と $(...) を1語に置き換えたコマンドと、その中身(bash -c の引数など)を順に返す。"""
+    inner = []
+
+    def replace(m):
+        text = next((g for g in m.groups() if g is not None), None)
+        if text is None or not (m.group(3) is not None or re.search(r"[\s|;&]", text)):
+            return "_" if text is None else text
+        inner.append(text)
+        return "_"
+
+    yield re.sub(r"\d?>&\d", "", QUOTED.sub(replace, command))
+    if depth:
+        for text in inner:
+            yield from flatten(text, depth - 1)
+
+
+def writes_by_api(args, whole):
+    """gh api の引数(args)が、読み取り以外か。whole はコマンドの全体。"""
+    if re.search(r"\sgraphql\b", args):
+        # graphql はいつも POST なので、内容で見分ける。変数やヒアドキュメントに書くこともある。
+        # 内容がファイルにあってわからなければ、変更とみなす
+        return bool(re.search(r"\bmutation\b", whole)
+                    or (re.search(r"query=@|\s--input\b", args)
+                        and not re.search(r"<<(?!<)", whole)))
+    method = METHOD.search(args)
+    # メソッドを書かずに -f などを付けると、gh は POST にする
+    return method.group(1).upper() != "GET" if method else bool(FIELDS.search(args))
+
+
+def changes_pr(command):
+    command = command.replace("\\\n", " ")
+    if CHANGES.search(command) or any(CHANGES.search(text) for text in flatten(command)):
+        return True
+    # ヒアドキュメントやコメントの ' で引用の対応がずれないよう、gh api から後ろだけを見る
+    for m in re.finditer(r"\bgh\s+api\b", command):
+        args = GH_API.match(next(flatten(command[m.start():m.start() + 20000]))).group(1)
+        if writes_by_api(args, command):
+            return True
+    return False
 
 
 def should_refresh(event):
@@ -29,10 +76,11 @@ def should_refresh(event):
         return event.get("prompt", "").lstrip().startswith("<ci-monitor-event")
     if name not in ("PostToolUse", "PostToolUseFailure"):
         return False
-    if event.get("tool_name") != "Bash":
+    if not re.search(r"^(?:Bash|Monitor)$|__(?:run_in_terminal|start_process)$",
+                     event["tool_name"]):
         return True   # PR を変える MCP のツール。hooks.json の matcher で絞ってある
     # 失敗したコマンドでも、その前半の push は済んでいることがある
-    return bool(CHANGES.search(event["tool_input"]["command"].replace("\\\n", " ")))
+    return changes_pr(event["tool_input"]["command"])
 
 
 def main():
