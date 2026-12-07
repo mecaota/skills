@@ -36,3 +36,20 @@ function ownerChoices(prs, owner, hideDependencies) {
   const sorted = [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
   return ["", ...sorted].map((name) => [name, splitScope(prs, name, hideDependencies).shown.length]);
 }
+
+const RECENT_MS = 60000;   // 読み込み直している間に届いた通知を、拾うための幅
+const OLD_MS = 600000;     // 止まっていた画面が動き出したときに、これより古い通知は出さない
+
+// まだ出していない通知。seen は出し終えた通知の id、opened は画面を開いた時刻。
+// id は通知の時刻なので、画面を開くよりずっと前の通知は除ける
+function freshAlerts(alerts, seen, opened, now) {
+  return alerts.filter((a) => a.id > Math.max(seen, opened - RECENT_MS, now - OLD_MS));
+}
+
+// 通知をオンにできなかった理由。permission は Notification.permission(なければ unsupported)
+function notifyProblem(permission, origin) {
+  if (permission === "unsupported") return "このブラウザは通知に対応していません。Chromeなどで開いてください。";
+  if (permission === "denied") return `通知がブロックされています。ブラウザの設定で、${origin} の通知を許可してから、もう一度「通知」を押してください。`;
+  if (permission === "default") return "通知がまだ許可されていません。「通知」を押し、ブラウザの確認で許可してください。";
+  return "";
+}

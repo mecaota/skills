@@ -55,6 +55,25 @@ class View(unittest.TestCase):
         self.assertEqual(self.js("splitScope(%s, 'gone', true).shown" % prs), [])
         self.assertIn(["gone", 0], self.js("ownerChoices(%s, 'gone', true)" % prs))
 
+    def test_fresh_alerts(self):
+        alerts = "[{id: 100000}, {id: 150000}, {id: 200000}]"
+        for seen, opened, now, expected in (
+                (0, 0, 200000, [100000, 150000, 200000]),
+                (150000, 0, 200000, [200000]),           # 出し終えたものは出さない
+                (200000, 0, 200000, []),
+                (0, 200000, 200000, [150000, 200000]),   # 画面を開くより前は、直近のものだけ
+                (0, 0, 780000, [200000]),                # 止まっていた画面では、古いものを出さない
+                (0, 900000, 900000, [])):
+            got = self.js("freshAlerts(%s, %d, %d, %d)" % (alerts, seen, opened, now))
+            self.assertEqual([a["id"] for a in got], expected)
+
+    def test_notify_problem(self):
+        for permission, word in (("granted", ""), ("denied", "http://x"), ("default", "許可"),
+                                 ("unsupported", "対応していません")):
+            got = self.js("notifyProblem('%s', 'http://x')" % permission)
+            self.assertIn(word, got)
+            self.assertEqual(bool(got), bool(word))
+
 
 if __name__ == "__main__":
     unittest.main()
