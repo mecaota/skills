@@ -1,7 +1,7 @@
 {
   "name": "pr-dashboard",
   "description": "自分が作成・レビュー・担当する open の PR を、レビュー状態・CI・コメント数・対応する Claude セッションへのリンクとともに一覧するローカルダッシュボードです。",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "author": {
     "name": "mecaota"
   },

@@ -113,6 +113,179 @@ class CiStatus(unittest.TestCase):
         self.assertEqual((ci["total"], ci["failed"], ci["running"]), (7, 2, 2))
 
 
+def run(state, suite, name="test", workflow=1, event="pull_request", app=15368, at=None):
+    """check run。完了していれば conclusion に、していなければ status に結果が入る。"""
+    done = state not in d._CHECK_RUNNING
+    return {"name": name, "status": "COMPLETED" if done else state, "conclusion": state if done else None,
+            "startedAt": None if state == "QUEUED" else "2026-01-01T00:00:%02dZ" % (suite if at is None else at),
+            "checkSuite": {"databaseId": suite, "app": {"databaseId": app}, "workflowRun": workflow and {
+                "event": event, "workflow": {"databaseId": workflow}}}}
+
+
+class Checks(unittest.TestCase):
+    def check(self, want, *checks, state="FAILURE"):
+        ci = d.ci_status({"statusCheckRollup": d.settle_checks(state, list(checks))})
+        self.assertEqual((ci["state"], ci["total"], ci["failed"], ci["running"]), want)
+
+    def test_superseded(self):
+        old = run("CANCELLED", 1)
+        for state in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+            self.check(("success", 1, 0, 0), old, run(state, 2))
+            self.check(("success", 1, 0, 0), run(state, 2), old)   # 並び順によらない
+        self.check(("success", 1, 0, 0), run("FAILURE", 1), run("SUCCESS", 2))
+        self.check(("running", 1, 0, 1), old, run("QUEUED", 2))
+        self.check(("failure", 1, 1, 0), old, run("FAILURE", 2))
+        self.check(("success", 1, 0, 0), run("CANCELLED", 1, workflow=None), run("SUCCESS", 2, workflow=None))
+
+    def test_not_superseded(self):
+        self.check(("failure", 1, 1, 0), run("CANCELLED", 1))
+        self.check(("failure", 1, 1, 0), run("SUCCESS", 1), run("CANCELLED", 2))   # 最新がキャンセル
+        for other in ({"workflow": 2}, {"event": "push"}, {"app": 1}):
+            self.check(("failure", 2, 1, 0), run("CANCELLED", 1), run("SUCCESS", 2, **other))
+
+    def test_order(self):
+        """suite の ID ではなく、開始時刻の新しいほうを使う。"""
+        self.check(("success", 1, 0, 0), run("SUCCESS", 1, at=5), run("CANCELLED", 2, at=3))
+        self.check(("failure", 1, 1, 0), run("FAILURE", 1, at=5), run("SUCCESS", 2, at=3))   # 古い run の再実行
+        self.check(("running", 1, 0, 1), run("QUEUED", 1), run("CANCELLED", 2))
+        self.check(("failure", 1, 1, 0), run("CANCELLED", 2, at=3), run("SUCCESS", 1, at=3))   # 同時なら ID の順
+
+    def test_renamed_by_matrix(self):
+        done = run("SUCCESS", 2, name="test (linux)")
+        self.check(("success", 1, 0, 0), run("CANCELLED", 1), done)
+        self.check(("running", 1, 0, 1), run("CANCELLED", 1), run("IN_PROGRESS", 2, name="test (linux)"))
+        self.check(("failure", 2, 1, 0), run("FAILURE", 1), done)   # 本当の失敗は、名前が同じときだけ除く
+        self.check(("failure", 2, 1, 0), run("SUCCESS", 1, name="a"), run("CANCELLED", 2, name="b"))   # 最新がキャンセル
+        self.check(("failure", 2, 1, 0), run("CANCELLED", 1, name="a", workflow=None), run("SUCCESS", 2, workflow=None))
+
+    def test_failure_is_not_lost(self):
+        """2つの run が重なって動いても、キャンセルと一緒に本当の失敗を除かない。"""
+        self.check(("failure", 2, 1, 0), run("FAILURE", 1, at=10), run("CANCELLED", 2, at=30),
+                   run("SUCCESS", 1, name="report", at=59))
+
+    def test_same_name_in_a_suite(self):
+        self.check(("failure", 2, 1, 0), run("FAILURE", 1), run("SUCCESS", 1))
+        self.check(("failure", 2, 1, 0), run("CANCELLED", 1), run("FAILURE", 2), run("SUCCESS", 2))
+
+    def test_status_context(self):
+        replaced = run("CANCELLED", 1), run("SUCCESS", 2)
+        self.check(("failure", 2, 1, 0), {"state": "ERROR"}, *replaced)
+        self.check(("running", 2, 0, 1), {"state": "EXPECTED"}, *replaced)
+        self.check(("success", 2, 0, 0), {"state": "SUCCESS"}, *replaced)
+
+    def test_query(self):
+        """読めなくても一覧は出るので、クエリが欠けても気づけない。"""
+        query = " ".join(d.CHECKS_QUERY.split())
+        for part in ("contexts(first: 100, after: $endCursor)", "pageInfo { hasNextPage endCursor }",
+                     "... on CheckRun { name status conclusion startedAt checkSuite { databaseId app { databaseId } "
+                     "workflowRun { event workflow { databaseId } } } }", "... on StatusContext { state }"):
+            self.assertIn(part, query)
+
+    def test_deadline(self):
+        def slow(ids, cursor):
+            time.sleep(0.6)
+            return {"A": self.page(*self.FIXED, after="c")}
+        query = mock.Mock(side_effect=slow)
+        with mock.patch.object(d, "CHECKS_TIMEOUT_SEC", 0.5):
+            self.assertEqual(self.states([self.failing("A")], query), ["failure"])
+        query.assert_called_once_with(["A"], None)
+
+    def test_kept_state(self):
+        self.check(("success", 1, 1, 0), run("FAILURE", 1), state="SUCCESS")   # 除くものがなければ、GitHub の結果のまま
+
+    def test_unknown_state(self):
+        self.check(("failure", 1, 0, 0), run("CANCELLED", 1), run("STALE", 2))   # GitHub の結果を使う
+
+    @staticmethod
+    def failing(pr_id, *runs):
+        return node(id=pr_id, statusCheckRollup=rollup("FAILURE", runs or [("CANCELLED", 1), ("SUCCESS", 1)]))
+
+    @staticmethod
+    def page(*checks, after=None):
+        return {"state": "FAILURE", "contexts": {
+            "nodes": list(checks), "pageInfo": {"hasNextPage": bool(after), "endCursor": after}}}
+
+    FIXED = run("CANCELLED", 1), run("SUCCESS", 2)
+
+    def states(self, nodes, query):
+        d.fetch_checks(nodes, query)
+        return [d.ci_status(n)["state"] for n in nodes]
+
+    def test_reads_only_failed(self):
+        query = mock.Mock(return_value={"A": self.page(*self.FIXED)})
+        ok = node(id="B", statusCheckRollup=rollup("SUCCESS", [("SUCCESS", 1), ("CANCELLED", 0)]))
+        self.assertEqual(self.states([ok, node(id="C")], query), ["success", "none"])
+        query.assert_not_called()
+        # 同じ PR が複数の検索で見つかっても、1回だけ読む
+        self.assertEqual(self.states([self.failing("A"), ok, self.failing("A")], query), ["success"] * 3)
+        query.assert_called_once_with(["A"], None)
+
+    def test_chunks(self):
+        query = mock.Mock(side_effect=lambda ids, cursor: {i: self.page(*self.FIXED) for i in ids})
+        nodes = [self.failing(str(i)) for i in range(d.CHECKS_SIZE + 1)]
+        self.assertEqual(set(self.states(nodes, query)), {"success"})
+        self.assertEqual(sorted(len(c[0][0]) for c in query.call_args_list), [1, d.CHECKS_SIZE])
+
+    def test_pages(self):
+        pages = {None: {"A": self.page(self.FIXED[0], after="c"), "B": self.page(*self.FIXED)},
+                 "c": {"A": self.page(self.FIXED[1])}}
+        query = mock.Mock(side_effect=lambda ids, cursor: pages[cursor])
+        self.assertEqual(self.states([self.failing("A"), self.failing("B")], query), ["success"] * 2)
+        self.assertEqual(query.call_args_list, [mock.call(["A", "B"], None), mock.call(["A"], "c")])
+
+    def test_too_many_pages(self):
+        query = mock.Mock(side_effect=lambda ids, cursor: {i: self.page(*self.FIXED, after=i == "A" and "c") for i in ids})
+        self.assertEqual(self.states([self.failing("A"), self.failing("B")], query), ["failure", "success"])
+
+    def test_unreadable(self):
+        """内訳を読めなければ、集計のまま残す。"""
+        def second_page(ids, cursor):
+            if cursor:
+                raise d.GhError("offline")
+            return {"A": self.page(*self.FIXED, after="c")}
+        for query in (second_page, mock.Mock(side_effect=d.GhError("rate_limit")), mock.Mock(side_effect=KeyError),
+                      mock.Mock(return_value={}), mock.Mock(return_value={"A": self.page(None)})):
+            self.assertEqual(self.states([self.failing("A")], query), ["failure"])
+
+    def test_one_unreadable_pr(self):
+        """読めない PR があっても、同じ回に読んだほかの PR は判定する。"""
+        def query(ids, cursor):
+            if cursor:
+                raise d.GhError("offline")
+            return {"A": self.page(*self.FIXED, after="c"), "B": self.page(*self.FIXED)}
+        self.assertEqual(self.states([self.failing("A"), self.failing("B")], query), ["failure", "success"])
+
+    def test_both_routes(self):
+        checks = mock.Mock(side_effect=lambda ids, cursor: {i: self.page(*self.FIXED) for i in ids})
+        groups, _ = d.fetch_all(lambda q, c: ("me", Fetch.page([self.failing("A")]), False), checks)
+        self.assertEqual(d.merge_groups(groups)[0]["ci"]["state"], "success")
+        self.assertEqual(checks.call_count, 1)
+        hidden = dict(self.failing("B"), **pending())
+        group = d.fetch_pending("example-org", set(), lambda q, c: ("me", Fetch.page([hidden]), False),
+                                lambda ids: ([hidden], False), checks)
+        self.assertEqual(d.ci_status(group["nodes"][0])["state"], "success")
+        for query in (d.QUERY, d.NODES_QUERY):
+            self.assertIn(" id number ", query)
+
+    def test_gh(self):
+        body = json.dumps({"data": {"nodes": [None, {"id": "A", "statusCheckRollup": self.page()},
+                                              {"id": "B", "statusCheckRollup": None}]}})
+        with tempfile.TemporaryDirectory() as root:
+            gh, log = os.path.join(root, "gh"), os.path.join(root, "log")
+            for code in (0, 1):
+                with open(gh, "w") as f:
+                    f.write("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\necho '%s'\nexit %d" % (log, body, code))
+                os.chmod(gh, 0o755)
+                with mock.patch.dict(os.environ, PR_DASH_GH=gh):
+                    if code:   # 部分エラー
+                        self.assertRaises(d.GhError, d.run_gh_checks, ["A"], None)
+                    else:
+                        self.assertEqual(d.run_gh_checks(["A", "B"], "c"), {"A": self.page()})
+                        with open(log) as f:
+                            self.assertEqual(f.read().splitlines()[-6:],
+                                             ["-f", "ids[]=A", "-f", "ids[]=B", "-f", "endCursor=c"])
+
+
 class Lane(unittest.TestCase):
     def check(self, want, **over):
         self.assertEqual(own(node(**over))["lane"], want)
