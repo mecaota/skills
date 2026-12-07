@@ -16,7 +16,7 @@ class Style(unittest.TestCase):
     def test_turn_order(self):
         block = re.search(r"^const TURNS = \[\n(.*?)^\];", read("app.js"), re.M | re.S).group(1)
         self.assertEqual(re.findall(r'^  \["(\w+)", "(.+?)"', block, re.M), [
-            ("me", "自分の作業"), ("done", "リリース待ち"),
+            ("me", "自分の作業"), ("done", "マージ待ち"),
             ("others", "他の人の作業待ち"), ("other", "その他")])
 
     def test_colors(self):

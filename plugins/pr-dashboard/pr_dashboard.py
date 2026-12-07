@@ -190,7 +190,7 @@ def is_answered(node):
     return bool(asked) and asked <= pending
 
 
-# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(リリース待ち) / other(その他)
+# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(マージ待ち) / other(その他)
 TURNS = {
     "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
     "waiting": "others", "replied": "others",
