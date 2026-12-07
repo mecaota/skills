@@ -45,6 +45,13 @@ class HookFilter(unittest.TestCase):
                         "gh api --method DELETE repos/o/r/pulls/1/requested_reviewers -f 'reviewers[]=a'",
                         "gh api repos/o/r/pulls/1/requested_reviewers -f 'reviewers[]=a'",
                         "gh api repos/o/r/pulls/1/reviews/2/dismissals -X PUT -f message='a b'",
+                        # 下書きのレビュー
+                        "gh api repos/o/r/pulls/1/reviews --input review.json",
+                        "gh api -X POST repos/o/r/pulls/1/reviews/2/events -f event=COMMENT",
+                        "gh api -X DELETE repos/o/r/pulls/1/reviews/2",
+                        "python3 ~/a/post_pending_review.py --repo o/r --pr 1 --input x.json",
+                        "python3 \"$HOME/a/post_pending_review.py\" --pr 1",
+                        "python3 a/post_pending_review.py --dry-run && python3 a/post_pending_review.py",
                         "gh workflow run ci.yml", "gh run delete 1", "gh stack submit",
                         "gh auth switch", "gh repo sync o/r",
                         # 呼び出し方
@@ -84,7 +91,9 @@ class HookFilter(unittest.TestCase):
                         "git fetch && git rebase origin/main", "gh pr diff 1", "gh pr checkout 1",
                         "gh issue view 1", "gh issue list", "gh run view 1", "gh run list",
                         "gh workflow list", "gh label list", "gh auth status", "gh stack view",
-                        "gh repo view", "gh search prs --review-requested=@me",
+                        "python3 a/post_pending_review.py --pr 1 \\\n --dry-run",
+                        "python3 tests/test_post_pending_review.py", "cat a/post_pending_review.py",
+                        "gh api repos/o/r/pulls/1/reviews", "gh repo view", "gh search prs --review-requested=@me",
                         "gh api -X GET search/issues -f q=x", "gh api --method get x -F a=1",
                         "gh api x | cut -f1", "gh api x > a; rm -f a", "gh api x && curl -X POST y",
                         "gh api x --jq '.a | select(.b == \" -f \")'",
@@ -173,7 +182,7 @@ class HooksJson(unittest.TestCase):
         handlers = [h for groups in hooks.values() for g in groups for h in g["hooks"]]
         self.assertFalse([h for h in handlers if "args" in h])
         commands = [h["command"] for h in handlers if "hook.py" in h["command"]]
-        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 9)
+        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 11)
         p = subprocess.run(["/bin/sh", "-c", commands[0]], input=b"{}", capture_output=True,
                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=ROOT))
         self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
@@ -186,6 +195,8 @@ class HooksJson(unittest.TestCase):
         for name in ("create_pull_request", "update_pull_request", "update_pull_request_branch",
                      "update_pull_request_draft_state", "merge_pull_request",
                      "pull_request_review_write", "request_copilot_review",
+                     "add_comment_to_pending_review", "create_pending_pull_request_review",
+                     "submit_pending_pull_request_review", "delete_pending_pull_request_review",
                      "request_pull_request_reviewers", "resolve_review_thread", "issue_write",
                      "update_issue", "update_issue_assignees", "update_issue_labels",
                      "add_issue_comment", "actions_run_trigger", "push_files"):
@@ -301,7 +312,7 @@ class Poke(unittest.TestCase):
 
     def test_stale_without_fetch(self):
         """取得し直さなくても、30日たった PR は自分の作業から外れる。"""
-        pr = dict.fromkeys(("conflict", "answered", "unresolved", "has_reviewer", "my_review"))
+        pr = dict.fromkeys(("conflict", "answered", "unresolved", "has_reviewer", "my_review", "pending"))
         pr.update(updated_at=d.datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
                   relations=["author"], draft=True, review="none", ci={"state": "none"})
         self.cache._prs, self.cache._shown = [d.classify(pr)], True

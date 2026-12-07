@@ -5,6 +5,7 @@ const POLL_MS = 15000;
 // 次に動く人ごとのまとまり。区分がどれに入るかは、サーバーが決める(pr.turn)
 const TURNS = [
   ["me", "自分の作業", [
+    ["pending", "submit待ち", "自分のレビューが、まだ送信されていない(Pending)PR"],
     ["fix", "対応が必要", "自分のPRのうち、変更依頼・CIの失敗・コンフリクト・未解決の指摘があるもの"],
     ["review", "要レビュー", "自分がレビューを依頼されている、他の人のPR"],
     ["assigned", "アサインされたPR", "自分がアサインされている、他の人のPR"],
@@ -60,6 +61,7 @@ const isMine = (p) => p.relations.includes("author");
 const awaitsMe = (p) => Boolean(p.my_review && p.my_review.state === "requested");
 const FILTERS = [
   ["all", "すべての状態", () => true],
+  ["pending", "submit待ち", (p) => p.pending],
   ["mine", "要レビュー", awaitsMe],
   ["theirs", "他の人のレビュー待ち", (p) => isMine(p) && p.requested],
   ["changes", "変更依頼あり", (p) => p.review === "changes_requested"],
@@ -236,7 +238,9 @@ function reviewCell(pr) {
   const notes = [mine && mine.again ? "再依頼" : "", mine && mine.team ? "チーム宛て" : "",
     isMine(pr) && pr.answered ? "再依頼済み" : ""].filter(Boolean);
   return el("div", "cell",
-    mine ? badge(MY_REVIEW[mine.state], pr.tones.my_review) : null,
+    // 依頼されたレビューが下書きにあれば、次にすることは送信
+    pr.pending ? badge(["submit待ち", "comment"], "me") : null,
+    mine && !(pr.pending && mine.state === "requested") ? badge(MY_REVIEW[mine.state], pr.tones.my_review) : null,
     same ? null : badge(overall, pr.tones.review),
     notes.length ? el("span", "detail", notes.join("・")) : null,
     pr.conflict ? badge(["コンフリクト", "alert"], pr.tones.conflict) : null);
@@ -432,7 +436,7 @@ function boardContent(all, scope) {
     scroll.dataset.label = heading.id;
     return el("section", `turn ${turn}`, heading, scroll);
   }).filter(Boolean);
-  if (filter === "all" && relation === "all" && !owner && !words.length && !data.problems.length
+  if (filter === "all" && relation === "all" && !owner && !words.length && !data.problems.length && !firstScan()
       && !prs.some((p) => p.turn === "me")) {
     const old = prs.filter((p) => p.lane === "stale"
       && (awaitsMe(p) || (isMine(p) && p.problem))).length;
@@ -445,6 +449,9 @@ function boardContent(all, scope) {
   }
   return groups;
 }
+
+// submit待ちを初めて探している途中か。「自分の作業はない」とは、まだ言えない
+const firstScan = () => Boolean(data && data.scanning && !data.scanned);
 
 function render() {
   const all = data && data.prs;
@@ -494,7 +501,7 @@ function render() {
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
-  const key = JSON.stringify([all, owner, hideDependencies, data && data.error, data && data.problems, connectionLost, relation, filter,
+  const key = JSON.stringify([all, owner, hideDependencies, data && data.error, data && data.problems, firstScan(), connectionLost, relation, filter,
     [...expanded], [...folded],
     $("search").value, Math.floor(Date.now() / 60000)]);
   if (key === lastBoard) return;
@@ -581,7 +588,7 @@ async function poll(query = "") {
   clearTimeout(timer);
   await load(query);
   clearTimeout(timer);
-  const wait = data && data.refreshing && !connectionLost ? 1000 : POLL_MS;
+  const wait = data && (data.refreshing || data.scanning) && !connectionLost ? 1000 : POLL_MS;
   timer = setTimeout(() => poll(), wait);
 }
 

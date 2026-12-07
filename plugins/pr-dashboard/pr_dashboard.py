@@ -49,15 +49,9 @@ SEARCH_LIMIT = 1000   # GitHub の検索が返す上限
 
 # スレッドごとにコメントを取ると、1ページ50ポイントを超える(上限は毎時5000)。
 # 下書きのコメントは、自分の PENDING のレビューから数える
-QUERY = """
-query($q: String!, $endCursor: String) {
-  viewer { login }
-  search(type: ISSUE, first: %d, after: $endCursor, query: $q) {
-    issueCount
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest {
+PR_FIELDS = """
       number title url isDraft updatedAt headRefName mergeable
-      repository { nameWithOwner }
+      repository { nameWithOwner owner { __typename login } }
       headRepository { nameWithOwner }
       author { login __typename }
       assignees(first: 20) { nodes { login } }
@@ -70,16 +64,41 @@ query($q: String!, $endCursor: String) {
       reviewRequests(first: 50) { totalCount nodes { requestedReviewer { __typename ... on User { login } } } }
       reviewThreads(first: 100) { totalCount nodes { isResolved } }
       reviews(states: [PENDING], first: 1) { nodes {
+        viewerDidAuthor
         comments(first: 100) { nodes { replyTo { id } } }
       } }
       statusCheckRollup { state contexts(first: 1) {
         checkRunCountsByState { state count }
         statusContextCountsByState { state count }
       } }
+"""
+QUERY = """
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(type: ISSUE, first: %d, after: $endCursor, query: $q) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { %s } }
+  }
+}
+""" % (PAGE_SIZE, PR_FIELDS)
+
+# Pending のレビューがある PR を、Organization から探すクエリ(Pending を探す検索条件はない)。
+# 件数が多いので、判定に要るものだけを読む。issueCount を読まないのは、
+# 1000件を超える Organization で、欠けがあるという警告を出し続けないため
+SCAN_QUERY = """
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(type: ISSUE, first: 100, after: $endCursor, query: $q) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest {
+      id number url
+      reviews(states: [PENDING], first: 1) { nodes { viewerDidAuthor } }
     } }
   }
 }
-""" % PAGE_SIZE
+"""
+NODES_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { %s } } }" % PR_FIELDS
 
 
 # ------------------------------------------------------------ ステータス判定
@@ -140,6 +159,11 @@ def is_stale(updated_at):
     return datetime.datetime.utcnow() - updated > datetime.timedelta(days=STALE_DAYS)
 
 
+def has_pending(node):
+    """自分のレビューが、送信されずに下書き(Pending)で残っているか。"""
+    return any(r.get("viewerDidAuthor") for r in _nodes(node.get("reviews")))
+
+
 def my_review(node, viewer, found):
     """自分が reviewer の PR での、自分のレビューの状況。reviewer でなければ None。"""
     latest = (node.get("viewerLatestReview") or {}).get("state")
@@ -153,6 +177,9 @@ def my_review(node, viewer, found):
     # 承認や変更依頼のあとにコメントしても、意見は変わらない
     opinion = next((r.get("state") for r in _nodes(node.get("latestOpinionatedReviews"))
                     if _login(r.get("author")) == viewer), None)
+    if not opinion and latest == "PENDING" and not any(
+            _login(r.get("author")) == viewer for r in _nodes(node.get("latestReviews"))):
+        return None   # 下書きだけで、まだ何も送信していない
     state = (opinion or latest or "").lower()
     if state not in ("approved", "changes_requested", "dismissed"):
         state = "commented"
@@ -193,7 +220,7 @@ def is_answered(node):
 
 # 区分ごとの、次に動く人: me(自分) / others(他の人) / done(マージ待ち) / other(その他)
 TURNS = {
-    "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
+    "pending": "me", "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
     "waiting": "others", "replied": "others",
     "approved": "done", "reviewed": "done",
     "misc": "other", "stale": "other",
@@ -202,6 +229,10 @@ TURNS = {
 
 def lane(pr):
     """一覧の区分(TURNS のキー)。"""
+    # 次の行動が決まっていて、ほかの誰も気づけない。下書きを書いても PR の更新日時は変わらないので、
+    # しばらく更新がない PR でも埋もれさせない
+    if pr["pending"]:
+        return "pending"
     if is_stale(pr["updated_at"]):
         return "stale"
     if "author" not in pr["relations"]:
@@ -260,7 +291,7 @@ def tones(pr):
                "success": "done" if owner == "me" else "other"}.get(pr["ci"]["state"], "other"),
         "conflict": owner,
         "unresolved": reply,
-        "draft": "me",
+        "draft": "me" if mine else "other",
     }
 
 
@@ -271,9 +302,10 @@ def normalize_pr(node, viewer, found):
     author = _login(node.get("author"))
     assignees = {_login(a) for a in _nodes(node.get("assignees"))}
     relations = []
-    if "author" in found:
+    if "author" in found or (viewer and author == viewer):
         relations.append("author")
-    if found & {"requested", "reviewed"}:
+    pending = has_pending(node)
+    if found & {"requested", "reviewed"} or (pending and "author" not in relations):
         relations.append("reviewer")
     if "assignee" in found or viewer in assignees:
         relations.append("assignee")
@@ -290,6 +322,7 @@ def normalize_pr(node, viewer, found):
                             for x in _nodes(node.get("labels"))),
         "relations": relations,
         "my_review": my_review(node, viewer, found),
+        "pending": pending,
         "draft": bool(node["isDraft"]),
         "updated_at": node["updatedAt"],
         "comments": node.get("totalCommentsCount") or 0,
@@ -384,14 +417,14 @@ def classify_gh_error(code, stderr):
     return "other"
 
 
-def run_gh_query(terms, cursor):
+def gh_graphql(query, fields, pick):
+    """クエリの結果から pick で取り出した値と、部分エラーがあったかを返す。"""
     gh = find_gh()
     if not gh:
         raise GhError("gh_missing")
-    cmd = [gh, "api", "graphql", "--hostname", "github.com", "-f", "query=" + QUERY,
-           "-f", "q=is:pr is:open sort:updated-desc " + terms]
-    if cursor:
-        cmd += ["-f", "endCursor=" + cursor]
+    cmd = [gh, "api", "graphql", "--hostname", "github.com", "-f", "query=" + query]
+    for field in fields:
+        cmd += ["-f", field]
     try:
         p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=GH_TIMEOUT_SEC, env=gh_env())
@@ -402,14 +435,33 @@ def run_gh_query(terms, cursor):
     except OSError:
         raise GhError("other")
     try:
-        data = json.loads(p.stdout.decode("utf-8"))["data"]
-        search, viewer = data["search"], data["viewer"]["login"]
-        search["nodes"], search["pageInfo"]["hasNextPage"]
+        value = pick(json.loads(p.stdout.decode("utf-8"))["data"])
     except (ValueError, KeyError, TypeError):
         raise GhError(classify_gh_error(
             p.returncode, p.stderr.decode("utf-8", "replace")))
     # GraphQL の部分エラー(一部の組織が見えないなど)では、data があっても終了コードは 0 にならない
-    return viewer, search, p.returncode != 0
+    return value, p.returncode != 0
+
+
+def run_gh_query(terms, cursor, query=QUERY):
+    def pick(data):
+        search = data["search"]
+        search["nodes"], search["pageInfo"]["hasNextPage"]
+        return data["viewer"]["login"], search
+
+    fields = ["q=is:pr is:open sort:updated-desc " + terms]
+    if cursor:
+        fields.append("endCursor=" + cursor)
+    (viewer, search), had_errors = gh_graphql(query, fields, pick)
+    return viewer, search, had_errors
+
+
+def run_gh_scan(terms, cursor):
+    return run_gh_query(terms, cursor, SCAN_QUERY)
+
+
+def run_gh_nodes(ids):
+    return gh_graphql(NODES_QUERY, ["ids[]=" + i for i in ids], lambda data: list(data["nodes"]))
 
 
 def fetch_search(terms, query=run_gh_query):
@@ -451,6 +503,28 @@ def fetch_all(query=run_gh_query):
     return groups, failures
 
 
+def organizations(groups):
+    """取得した PR のリポジトリを持つ Organization。"""
+    owners = [n["repository"].get("owner") or {} for g in groups.values() for n in g["nodes"]]
+    return sorted({o["login"] for o in owners if o.get("__typename") == "Organization"})
+
+
+def fetch_pending(org, known, scan=run_gh_scan, details=run_gh_nodes):
+    """Organization の open PR から、自分の Pending のレビューがあるものを取得する。
+
+    known は、すでに取得していて、読み直さなくてよい PR の URL。
+    """
+    # アーカイブされたリポジトリでは、レビューを送信できない
+    group = fetch_search("archived:false org:" + org, scan)
+    ids = [n["id"] for n in group["nodes"] if has_pending(n) and n["url"] not in known]
+    group["nodes"] = []
+    for i in range(0, len(ids), PAGE_SIZE):
+        nodes, had_errors = details(ids[i:i + PAGE_SIZE])
+        group["partial"] = group["partial"] or had_errors or not all(nodes)
+        group["nodes"] += [n for n in nodes if n and has_pending(n)]
+    return group
+
+
 def merge_groups(groups):
     """検索の結果を、PR ごとに1件にまとめる。"""
     found, nodes = {}, {}
@@ -472,8 +546,9 @@ def merge_groups(groups):
 class PrCache:
     """GitHub の結果を持ち、必要なときに裏で1本だけ読み直す。時間が経っただけでは読み直さない。"""
 
-    def __init__(self, fetch=fetch_all):
+    def __init__(self, fetch=fetch_all, fetch_pending=fetch_pending):
         self._fetch = fetch
+        self._fetch_pending = fetch_pending
         self._lock = threading.Lock()
         self._poked = threading.Condition(self._lock)
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
@@ -483,6 +558,10 @@ class PrCache:
         self._shown = False   # 画面に一度でも渡したか
         self._tried_at = None
         self._groups = {}
+        self._pending = {}    # Organization -> fetch_pending の結果
+        self._pending_problems = []
+        self._scanning = self._scanned = False   # 探しているか / 一度でも探し終えたか
+        self._scan_next = None   # 次に探すときに、読み直さなくてよい PR の URL
         self._prs = None
         self._problems = []
         self._fetched_at = None
@@ -505,9 +584,10 @@ class PrCache:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
             prs = None if self._prs is None else [classify(pr) for pr in self._prs]
-            return {"prs": prs, "problems": self._problems,
+            return {"prs": prs, "problems": self._problems + self._pending_problems,
                     "fetched_at": self._fetched_at, "error": self._error,
-                    "refreshing": self._running}
+                    "refreshing": self._running,
+                    "scanning": self._scanning, "scanned": self._scanned}
 
     def poke(self):
         """PR が変わったという知らせを受ける。すぐ1回と、GitHub への反映を待ってもう1回取得する。
@@ -550,17 +630,26 @@ class PrCache:
 
     def _refresh_once(self):
         """1回取得する。続けてもう1回取得するなら True を返す。"""
-        # ロックの中で例外が出ると取得中のまま止まるので、計算はすべて try の中で済ませる
+        # 想定外の応答で例外が出ても、取得中のまま止まらないよう、計算はすべて try の中で済ませる
         try:
             groups, failures = self._fetch()
             # 失敗した検索は、前回の結果を残す(gh のアカウントを切り替えたときを除く)
             viewers = {g["viewer"] for g in groups.values()}
             merged = {k: g for k, g in self._groups.items() if g["viewer"] in viewers}
             merged.update(groups)
-            prs = merge_groups(merged)
             problems = search_problems(merged, groups, failures) if groups else []
             # 1つも取得できなかったときだけ、全体の失敗にする
             error = None if groups else GhError(next(iter(failures.values()))).as_dict()
+            if not error:
+                known = {n["url"] for g in groups.values() for n in g["nodes"]}
+                with self._lock:
+                    self._show(merged, self._pending)
+                    self._problems = problems
+                    self._fetched_at = time.time()
+                    self._scan_next = known
+                    if not self._scanning:
+                        self._scanning = True
+                        threading.Thread(target=self._serve_scans, daemon=True).start()
         except Exception:   # 想定外の応答でも、画面を「読み込み中」のまま止めない
             error = GhError("other").as_dict()
         with self._lock:
@@ -568,10 +657,65 @@ class PrCache:
             self._redo = False
             self._tried_at = time.monotonic()
             self._error = error
-            if not error:
-                self._groups, self._prs, self._problems = merged, prs, problems
-                self._fetched_at = time.time()
             return redo
+
+    def _show(self, groups, pending):
+        """一覧を作り直す。ロックの中で呼ぶ。"""
+        orgs = organizations(groups)
+        viewers = {g["viewer"] for g in groups.values()}
+        pending = {o: g for o, g in pending.items() if o in orgs and g["viewer"] in viewers}
+        prs = merge_all(groups, pending)
+        self._groups, self._pending, self._prs = groups, pending, prs
+
+    def _serve_scans(self):
+        """取得のたびに1回、検索では見つからない Pending のレビューを探す。
+
+        遅くても一覧の更新を妨げないよう、取得とは別に行う。探している間に次の取得が
+        終わったら、探し終えてから、まとめてもう1回探す。
+        """
+        while True:
+            with self._lock:
+                known, self._scan_next = self._scan_next, None
+                if known is None:
+                    self._scanning = False
+                    return
+                orgs = organizations(self._groups)
+            try:
+                self._scan(orgs, known)
+            except Exception:   # 想定外の応答でも、ふつうの一覧は生かす
+                pass
+            with self._lock:
+                self._scanned = True
+
+    def _scan(self, orgs, known):
+        def one(org):
+            try:
+                return org, self._fetch_pending(org, known), None
+            except GhError as e:
+                return org, None, e.kind
+            except Exception:
+                return org, None, "other"
+
+        with ThreadPoolExecutor(len(SEARCHES)) as pool:
+            results = list(pool.map(one, orgs))
+        with self._lock:
+            self._show(self._groups, dict(self._pending, **{o: g for o, g, _ in results if g}))
+            self._pending_problems = [
+                problem("submit待ちのPR(%s)" % org, self._pending.get(org), kind)
+                for org, group, kind in results if kind or group["partial"]]
+
+
+def merge_all(groups, pending):
+    # Organization の名前が、SEARCHES のキーと重ならないようにする
+    return merge_groups(dict(groups, **{"pending:" + o: g for o, g in pending.items()}))
+
+
+def problem(label, group, failure):
+    """画面に出す、取得の問題。group は表示に使っている結果、failure は失敗の種類(なければ None)。"""
+    return {"label": label, "kind": "failed" if failure else "partial",
+            "previous": bool(failure and group),
+            "partial": bool(group and group["partial"]),
+            "message": GhError.MESSAGES[failure] if failure else ""}
 
 
 def search_problems(merged, groups, failures):
@@ -582,13 +726,9 @@ def search_problems(merged, groups, failures):
     problems = []
     for key, label, _ in SEARCHES:
         if key in failures:
-            problems.append({"label": label, "kind": "failed", "previous": key in merged,
-                             "partial": key in merged and merged[key]["partial"],
-                             "message": GhError.MESSAGES[failures[key]]})
+            problems.append(problem(label, merged.get(key), failures[key]))
         elif groups[key]["partial"]:
-            problems.append({"label": label, "kind": "partial", "previous": False,
-                             "partial": True,
-                             "message": ""})
+            problems.append(problem(label, groups[key], None))
     return problems
 
 

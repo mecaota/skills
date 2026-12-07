@@ -227,6 +227,101 @@ class Relations(unittest.TestCase):
         check("stale", "requested", updatedAt="2020-01-01T00:00:00Z")
 
 
+def pending(**over):
+    return {"reviews": {"nodes": [dict({"viewerDidAuthor": True, "comments": {"nodes": []}}, **over)]}}
+
+
+OLD = {"updatedAt": "2020-01-01T00:00:00Z"}
+
+
+class Pending(unittest.TestCase):
+    def test_comes_first(self):
+        for pr in (own(node(**pending())), own(node(isDraft=True, **pending())),
+                   own(node(mergeable="CONFLICTING", **pending())), own(node(**OLD, **pending())),
+                   own(node(reviewDecision="APPROVED", **pending())),
+                   others("requested", **pending()), others("assignee", **pending()),
+                   others("reviewed", viewerLatestReview={"state": "APPROVED"}, **pending()),
+                   others("requested", isDraft=True, **pending()), others("requested", **OLD, **pending()),
+                   others("pending:example-org", **pending())):
+            self.assertEqual((pr["pending"], pr["lane"], pr["turn"]), (True, "pending", "me"))
+
+    def test_not_mine(self):
+        for over in ({}, {"reviews": {"nodes": []}}, pending(viewerDidAuthor=False)):
+            pr = others("requested", **over)
+            self.assertEqual((pr["pending"], pr["lane"]), (False, "review"))
+
+    def test_relations(self):
+        self.assertEqual(others("pending:example-org", **pending())["relations"], ["reviewer"])
+        self.assertEqual(own(node(**pending()))["relations"], ["author"])
+        # 自分の PR の検索だけが失敗したとき
+        pr = d.normalize_pr(node(**pending()), "me", {"pending:example-org"})
+        self.assertEqual(pr["relations"], ["author"])
+
+    def test_my_review(self):
+        latest = {"viewerLatestReview": {"state": "PENDING"}}
+        self.assertIsNone(others("reviewed", **latest, **pending())["my_review"])
+        done = {"nodes": [{"state": "COMMENTED", "author": {"login": "me"}}]}
+        pr = others("reviewed", latestReviews=done, **latest, **pending())
+        self.assertEqual(pr["my_review"]["state"], "commented")
+
+    def test_draft_badge(self):
+        self.assertEqual(others("requested", isDraft=True, **pending())["tones"]["draft"], "other")
+
+    def test_organizations(self):
+        def by(kind, login):
+            return node(repository={"nameWithOwner": login + "/r", "owner": {"__typename": kind, "login": login}})
+        nodes = [by("Organization", "example-org"), by("User", "alice"), by("Organization", "example-org"), node()]
+        self.assertEqual(d.organizations({"author": {"nodes": nodes}}), ["example-org"])
+        self.assertIn("owner { __typename login }", d.QUERY)
+
+    def scan(self, light, details, known=(), errors=False):
+        asked = []
+
+        def query(terms, cursor):
+            asked.append((terms, cursor))
+            return "me", Fetch.page(light[cursor], "c" if cursor is None and "c" in light else None), errors
+        group = d.fetch_pending("example-org", set(known), query, details)
+        return group, asked
+
+    @staticmethod
+    def light(number, **over):
+        n = {"id": "PR_%d" % number, "number": number, "url": "u%d" % number}
+        n.update(pending() if not over else over)
+        return n
+
+    def test_scan(self):
+        details = mock.Mock(side_effect=lambda ids: ([node(**pending()) for _ in ids], False))
+        group, asked = self.scan({None: [self.light(1), self.light(2, reviews={"nodes": []})],
+                                  "c": [self.light(3), self.light(4)]}, details, known=["u3"])
+        self.assertEqual(asked, [("archived:false org:example-org", None),
+                                 ("archived:false org:example-org", "c")])
+        details.assert_called_once_with(["PR_1", "PR_4"])
+        self.assertEqual((len(group["nodes"]), group["partial"], group["viewer"]), (2, False, "me"))
+
+    def test_scan_finds_nothing(self):
+        details = mock.Mock()
+        group, _ = self.scan({None: [self.light(1, reviews={"nodes": []})]}, details)
+        details.assert_not_called()
+        self.assertEqual((group["nodes"], group["partial"]), ([], False))
+
+    def test_scan_is_partial(self):
+        gone = mock.Mock(return_value=([None, node()], False))   # 閉じた PR と、送信が済んだ PR
+        group, _ = self.scan({None: [self.light(1), self.light(2)]}, gone)
+        self.assertEqual((group["nodes"], group["partial"]), ([], True))
+        self.assertTrue(self.scan({None: []}, gone, errors=True)[0]["partial"])
+
+    def test_gh_commands(self):
+        with tempfile.TemporaryDirectory() as root:
+            gh, log = os.path.join(root, "gh"), os.path.join(root, "log")
+            with open(gh, "w") as f:
+                f.write("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %s\necho '{\"data\":{\"nodes\":[null]}}'" % log)
+            os.chmod(gh, 0o755)
+            with mock.patch.dict(os.environ, PR_DASH_GH=gh):
+                self.assertEqual(d.run_gh_nodes(["A", "B"]), ([None], False))
+            with open(log) as f:
+                self.assertEqual(f.read().splitlines()[-4:], ["-f", "ids[]=A", "-f", "ids[]=B"])
+
+
 class Tones(unittest.TestCase):
     BROKEN = {"reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING",
               "statusCheckRollup": rollup("FAILURE"), "reviewThreads": THREAD}
@@ -473,7 +568,7 @@ class Cache(unittest.TestCase):
         cache.snapshot(**kw)
         for _ in range(200):
             snap = cache.snapshot()
-            if not snap["refreshing"]:
+            if not snap["refreshing"] and not snap["scanning"]:
                 return snap
             time.sleep(0.01)
         self.fail("refresh did not finish")
@@ -537,6 +632,92 @@ class Cache(unittest.TestCase):
         self.settle(cache)
         snap = self.settle(cache, force=True)
         self.assertEqual((snap["prs"], snap["problems"][0]["previous"]), ([], False))
+
+    def test_pending(self):
+        org = {"nameWithOwner": "example-org/r", "owner": {"__typename": "Organization", "login": "example-org"}}
+        main = node(repository=org)
+        hidden = node(number=2, url="https://github.com/example-org/r/pull/2", repository=org,
+                      author={"login": "alice"}, **pending())
+        started, gate = threading.Event(), threading.Event()
+        results = [self.group(hidden), d.GhError("rate_limit"), KeyError("x"),
+                   self.group(partial=True), self.group()]
+
+        def fetch_pending(org, known):
+            self.assertEqual((org, known), ("example-org", {main["url"]}))
+            started.set()
+            gate.wait(5)
+            result = results.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        fetch = mock.Mock(return_value=(self.full(author=self.group(main)), {}))
+        cache = d.PrCache(fetch, fetch_pending)
+        cache.snapshot()
+        self.assertTrue(started.wait(5))
+        # ふつうの一覧は、補助の取得を待たずに出す
+        self.until(lambda: not cache.snapshot()["refreshing"])
+        snap = cache.snapshot()
+        self.assertEqual(([p["number"] for p in snap["prs"]], snap["scanning"], snap["scanned"]), ([1], True, False))
+        gate.set()
+        snap = self.settle(cache)
+        self.assertEqual({p["number"]: p["lane"] for p in snap["prs"]}, {1: "unassigned", 2: "pending"})
+        self.assertEqual(snap["problems"], [])
+        for message in ("rate_limit", "other"):   # 失敗したら、前回の結果を残す
+            snap = self.settle(cache, force=True)
+            self.assertEqual((len(snap["prs"]), snap["error"]), (2, None))
+            self.assertEqual([(p["label"], p["kind"], p["previous"], p["message"]) for p in snap["problems"]],
+                             [("submit待ちのPR(example-org)", "failed", True, d.GhError.MESSAGES[message])])
+        snap = self.settle(cache, force=True)   # 送信が済んだ
+        self.assertEqual((len(snap["prs"]), snap["problems"][0]["kind"]), (1, "partial"))
+        snap = self.settle(cache, force=True)
+        self.assertEqual((snap["problems"], snap["scanned"], results), ([], True, []))
+
+    def until(self, condition):
+        for _ in range(500):
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail("timeout")
+
+    def test_refresh_during_scan(self):
+        """補助の取得が遅くても、一覧は更新できる。その間の補助の取得は、1回にまとめる。"""
+        org = {"nameWithOwner": "example-org/r", "owner": {"__typename": "Organization", "login": "example-org"}}
+        started, gate = threading.Event(), threading.Event()
+
+        def slow(org, known):
+            started.set()
+            gate.wait(10)
+            return self.group()
+        scan = mock.Mock(side_effect=slow)
+        fetch = mock.Mock(side_effect=lambda: (self.full(author=self.group(
+            node(number=fetch.call_count, repository=org))), {}))
+        cache = d.PrCache(fetch, scan)
+        cache.snapshot()
+        self.assertTrue(started.wait(5))
+        for n in (2, 3, 4):
+            self.until(lambda: not cache.snapshot()["refreshing"])
+            cache.snapshot(force=True)
+            self.until(lambda: cache.snapshot()["prs"][0]["number"] == n)
+        self.assertEqual(scan.call_count, 1)
+        gate.set()
+        self.assertEqual(self.settle(cache)["prs"][0]["number"], 4)
+        self.assertEqual((fetch.call_count, scan.call_count), (4, 2))
+
+    def test_account_switch_during_scan(self):
+        org = {"nameWithOwner": "example-org/r", "owner": {"__typename": "Organization", "login": "example-org"}}
+        hidden = node(number=2, url="https://github.com/example-org/r/pull/2", repository=org, **pending())
+        cache = d.PrCache(mock.Mock(return_value=(self.full(author=self.group(node(repository=org))), {})),
+                          mock.Mock(return_value=dict(self.group(hidden), viewer="you")))
+        self.assertEqual([p["number"] for p in self.settle(cache)["prs"]], [1])
+
+    def test_pending_without_organization(self):
+        fetch_pending = mock.Mock()
+        cache = d.PrCache(mock.Mock(return_value=(self.full(author=self.group(node())), {})), fetch_pending)
+        self.settle(cache)
+        fetch_pending.assert_not_called()
+        cache = d.PrCache(mock.Mock(return_value=({}, {"author": "offline"})), fetch_pending)
+        self.settle(cache)
+        fetch_pending.assert_not_called()
 
     def test_reviewed_after_stale_request(self):
         asked = node(author={"login": "alice"}, reviewRequests=requests("me"))
