@@ -567,15 +567,39 @@ class Cache(unittest.TestCase):
         self.assertEqual((snap["prs"], snap["error"]), ([], None))
 
     def test_force_while_running(self):
-        gate = threading.Event()
-        fetch = mock.Mock(side_effect=lambda: gate.wait(5) and (self.full(), {}))
+        entered, gate = threading.Event(), threading.Event()
+
+        def slow():
+            entered.set()
+            gate.wait(5)
+            return self.full(), {}
+        fetch = mock.Mock(side_effect=slow)
         cache = d.PrCache(fetch)
         for _ in range(3):
             self.assertTrue(cache.snapshot(force=True)["refreshing"])
+        self.assertTrue(entered.wait(5))
         self.assertEqual(fetch.call_count, 1)   # 並行しては取得しない
         gate.set()
         self.settle(cache)
         self.assertEqual(fetch.call_count, 2)   # 取得中に押された分は、終わってから1回にまとめる
+
+    def test_broken_result_while_redo(self):
+        """取得中に更新が押され、その取得の結果が壊れていても、取得中のまま止まらない。"""
+        for broken in (({"author": self.group()}, {}), ({}, {}), ({}, {"author": "unknown"})):
+            entered, gate = threading.Event(), threading.Event()
+
+            def slow():
+                entered.set()
+                gate.wait(5)
+                return broken if fetch.call_count == 1 else (self.full(), {})
+            fetch = mock.Mock(side_effect=slow)
+            cache = d.PrCache(fetch)
+            cache.snapshot()
+            self.assertTrue(entered.wait(5))
+            cache.snapshot(force=True)
+            gate.set()
+            snap = self.settle(cache)
+            self.assertEqual((snap["prs"], snap["error"], fetch.call_count), ([], None, 2))
 
 
 class Launch(unittest.TestCase):

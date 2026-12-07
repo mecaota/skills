@@ -142,7 +142,7 @@ body {
 }
 h1, h2, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { cursor: pointer; }
 svg { flex: none; fill: currentColor; }
 ::selection { background: var(--selection-bgColor); }

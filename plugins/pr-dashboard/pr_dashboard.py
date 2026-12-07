@@ -542,7 +542,7 @@ class PrCache:
 
     def _refresh_once(self):
         """1回取得する。続けてもう1回取得するなら True を返す。"""
-        groups, failures, prs = {}, {}, None
+        # ロックの中で例外が出ると取得中のまま止まるので、計算はすべて try の中で済ませる
         try:
             groups, failures = self._fetch()
             # 失敗した検索は、前回の結果を残す(gh のアカウントを切り替えたときを除く)
@@ -550,19 +550,19 @@ class PrCache:
             merged = {k: g for k, g in self._groups.items() if g["viewer"] in viewers}
             merged.update(groups)
             prs = merge_groups(merged)
+            problems = search_problems(merged, groups, failures) if groups else []
+            # 1つも取得できなかったときだけ、全体の失敗にする
+            error = None if groups else GhError(next(iter(failures.values()))).as_dict()
         except Exception:   # 想定外の応答でも、画面を「読み込み中」のまま止めない
-            groups, failures = {}, {"author": "other"}
+            error = GhError("other").as_dict()
         with self._lock:
             redo = self._running = self._redo
             self._redo = False
             self._tried_at = time.monotonic()
-            if not groups:   # すべて失敗
-                self._error = GhError(next(iter(failures.values()))).as_dict()
-                return redo
-            self._error = None
-            self._problems = search_problems(merged, groups, failures)
-            self._groups, self._prs = merged, prs
-            self._fetched_at = time.time()
+            self._error = error
+            if not error:
+                self._groups, self._prs, self._problems = merged, prs, problems
+                self._fetched_at = time.time()
             return redo
 
 
