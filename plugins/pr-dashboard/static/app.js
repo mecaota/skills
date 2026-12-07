@@ -524,9 +524,11 @@ const permission = () => ("Notification" in window ? Notification.permission : "
 const notifying = () => notify && permission() === "granted";
 
 async function toggleNotify() {
-  notifyTried = !notifying();
-  if (notifyTried && permission() !== "unsupported") await Notification.requestPermission();
-  notify = notifyTried && permission() === "granted";
+  const turnOn = !notifying();
+  const warned = notifyTried && permission() !== "granted";
+  if (turnOn && permission() !== "unsupported") await Notification.requestPermission();
+  notify = turnOn && permission() === "granted";
+  notifyTried = turnOn && !warned;   // 警告が出ているときに押したら、警告を消す
   saveSetting("notify", notify);
   render();
   // ボタンは固定されているが、理由を出す帯は固定されていない
@@ -546,7 +548,9 @@ function showAlert({ id, title, body, url }) {
 // 画面が複数開いていても、どれか1つだけが出すよう、出し終えた id を共有する。
 // オフの間に届いた通知も、出し終えたことにする(オンにしたときに、まとめて出さないため)
 async function announce(alerts) {
-  await navigator.locks.request("pr-dashboard.alerts", () => {
+  // ロックを持つ画面が凍結していたら、あきらめて次の機会に出す
+  const signal = AbortSignal.timeout(3000);
+  await navigator.locks.request("pr-dashboard.alerts", { signal }, () => {
     const seen = Math.max(alertsSeen, loadSetting("alerts-seen", Number.isFinite, 0));
     const fresh = freshAlerts(alerts, seen, openedAt, Date.now());
     if (!fresh.length) return;
@@ -562,8 +566,8 @@ async function load(force) {
       { headers: { "X-PR-Dashboard": "1" } });
     if (!res.ok) throw new Error(String(res.status));
     const next = await res.json();
-    await announce(next.alerts || []).catch(() => {});   // 通知を出せなくても、一覧は動かす
     if (data && data.version !== next.version) return location.reload();   // 新しい版に替わった
+    await announce(next.alerts || []).catch(() => {});   // 通知を出せなくても、一覧は動かす
     data = next;
     connectionLost = false;
   } catch {
