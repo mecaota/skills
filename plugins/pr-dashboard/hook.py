@@ -21,7 +21,10 @@ CHANGES = re.compile((
     r"|run{o}(?:rerun|cancel|delete)|workflow{o}run|label{o}(?:edit|delete)"
     r"|repo\s+(?:sync|archive|unarchive|delete|rename)|agent-task\s+create"
     r"|stack\s+(?:push|submit|sync|merge|link|unstack)"
-    r"|auth\s+(?:switch|login|logout))(?![\w-])").replace("{o}", OPTIONS))
+    r"|auth\s+(?:switch|login|logout))(?![\w-])"
+    # 下書きのレビューを置くスクリプト。中で gh を呼ぶので、コマンドからは gh が見えない
+    r"|\bpython[\d.]*(?:\s+-\w+)*\s+(?:[^\s|;&]*/)?(?!test_)\w*pending_review\.py\b"
+    r"(?![^|;&\n]*\s--dry-run\b)").replace("{o}", OPTIONS))
 QUOTED = re.compile(r"""\\.|"((?:\\.|[^"\\])*)"|'([^']*)'|\$\(([^()]*)\)""", re.S)
 GH_API = re.compile(r"gh\s+api\b([^|;&\n)]*)")
 METHOD = re.compile(r"\s(?:-[a-z]*X[\s=]*|--method[\s=]+)([A-Za-z]+)")
