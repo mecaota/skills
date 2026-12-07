@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""pr_dashboard.py のテスト。 python3 -m unittest discover -s plugins/pr-dashboard/tests"""
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import pr_dashboard as d  # noqa: E402
+
+
+def node(**over):
+    n = {
+        "number": 1, "title": "t", "url": "https://github.com/o/r/pull/1", "isDraft": False,
+        "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "headRefName": "feat/x", "mergeable": "MERGEABLE",
+        "repository": {"nameWithOwner": "o/r"}, "headRepository": {"nameWithOwner": "o/r"},
+        "author": {"login": "me"}, "latestReviews": {"nodes": []},
+        "totalCommentsCount": 0, "reviewDecision": None,
+        "latestOpinionatedReviews": {"nodes": []}, "reviewRequests": {"totalCount": 0},
+        "reviewThreads": {"totalCount": 0, "nodes": []}, "statusCheckRollup": None,
+    }
+    n.update(over)
+    return n
+
+
+def own(raw):
+    return d.normalize_pr(raw, "me", {"author"})
+
+
+def others(*found, **over):
+    """他の人(alice)が作った PR。"""
+    return d.normalize_pr(node(author={"login": "alice"}, **over), "me", set(found))
+
+
+def requests(*logins):
+    """None はチーム宛ての依頼。"""
+    return {"totalCount": len(logins),
+            "nodes": [{"requestedReviewer": {"login": x} if x else {}} for x in logins]}
+
+
+def opinions(*states):
+    return {"nodes": [{"state": s} for s in states]}
+
+
+def rollup(state, runs=(), contexts=()):
+    return {"state": state, "contexts": {
+        "checkRunCountsByState": [{"state": s, "count": c} for s, c in runs],
+        "statusContextCountsByState": [{"state": s, "count": c} for s, c in contexts]}}
+
+
+THREAD = {"totalCount": 1, "nodes": [{"isResolved": False}]}
+
+
+class ReviewState(unittest.TestCase):
+    def test_decision_wins(self):
+        self.assertEqual(d.review_state(node(
+            reviewDecision="REVIEW_REQUIRED",
+            latestOpinionatedReviews=opinions("APPROVED"))), "review_required")
+        self.assertEqual(d.review_state(node(
+            reviewDecision="CHANGES_REQUESTED")), "changes_requested")
+
+    def test_null_decision_uses_reviews(self):
+        self.assertEqual(d.review_state(node(
+            latestOpinionatedReviews=opinions("APPROVED"))), "approved")
+        self.assertEqual(d.review_state(node(
+            latestOpinionatedReviews=opinions("APPROVED", "CHANGES_REQUESTED"))),
+            "changes_requested")
+
+    def test_null_decision_uses_requests(self):
+        self.assertEqual(d.review_state(node(reviewRequests={"totalCount": 2})), "review_required")
+        self.assertEqual(d.review_state(node(
+            latestOpinionatedReviews=opinions("DISMISSED"))), "none")
+        self.assertEqual(d.review_state(node(latestOpinionatedReviews=None,
+                                             reviewRequests=None)), "none")
+
+
+    def test_comment_only_review(self):
+        def by(login):
+            return {"nodes": [{"state": "COMMENTED", "author": {"login": login}}]}
+        self.assertEqual(d.review_state(node(latestReviews=by("bot"))), "commented")
+        self.assertEqual(d.review_state(node(latestReviews=by("me"))), "none")
+
+
+class CiStatus(unittest.TestCase):
+    def test_states(self):
+        for raw, want in (("SUCCESS", "success"), ("FAILURE", "failure"), ("ERROR", "failure"),
+                          ("PENDING", "running"), ("EXPECTED", "running"), ("NEW", "unknown")):
+            self.assertEqual(d.ci_status(node(statusCheckRollup=rollup(raw)))["state"], want)
+
+    def test_no_ci(self):
+        self.assertEqual(d.ci_status(node())["state"], "none")
+
+    def test_counts(self):
+        ci = d.ci_status(node(statusCheckRollup=rollup(
+            "FAILURE", [("SUCCESS", 3), ("FAILURE", 1), ("IN_PROGRESS", 2)], [("ERROR", 1)])))
+        self.assertEqual((ci["total"], ci["failed"], ci["running"]), (7, 2, 2))
+
+
+class Lane(unittest.TestCase):
+    def check(self, want, **over):
+        self.assertEqual(own(node(**over))["lane"], want)
+
+    def test_lanes(self):
+        asked = {"reviewRequests": requests("bob")}
+        self.check("waiting", **asked)
+        self.check("stale", updatedAt="2020-01-01T00:00:00Z", mergeable="CONFLICTING")
+        self.check("approved", reviewDecision="APPROVED")
+        self.check("waiting", reviewDecision="APPROVED", statusCheckRollup=rollup("PENDING"))
+        self.check("fix", reviewDecision="APPROVED", statusCheckRollup=rollup("FAILURE"))
+        self.check("fix", reviewDecision="APPROVED", mergeable="CONFLICTING")
+        self.check("fix", reviewDecision="APPROVED", reviewThreads=THREAD)
+        self.check("fix", reviewDecision="CHANGES_REQUESTED", **asked)
+        self.check("draft", isDraft=True, reviewDecision="CHANGES_REQUESTED", **asked)
+
+    def test_reviewer_not_set(self):
+        def reviewed(login, kind="User"):
+            return {"nodes": [{"state": "COMMENTED", "author": {"login": login, "__typename": kind}}]}
+        self.check("unassigned")
+        self.check("unassigned", reviewDecision="REVIEW_REQUIRED")
+        self.check("unassigned", statusCheckRollup=rollup("PENDING"))
+        # レビューを提出した人は、依頼から外れる
+        self.check("waiting", latestReviews=reviewed("bob"))
+        self.check("waiting", reviewDecision="REVIEW_REQUIRED", latestOpinionatedReviews={
+            "nodes": [{"state": "APPROVED", "author": {"login": "bob"}}]})
+        # 自分の返信や、自動でレビューする bot は、レビュアーに数えない
+        self.check("unassigned", latestReviews=reviewed("me"))
+        self.check("unassigned", latestReviews=reviewed("copilot", "Bot"))
+        bot = {"requestedReviewer": {"__typename": "Bot"}}
+        self.check("unassigned", reviewRequests={"totalCount": 1, "nodes": [bot]})
+        self.check("waiting", reviewRequests=requests(None))   # チーム宛て
+
+    def test_answered(self):
+        # 変更依頼に対応して、もう一度レビューを頼んだ
+        asked = {"reviewDecision": "CHANGES_REQUESTED", "reviewThreads": THREAD,
+                 "latestOpinionatedReviews": {"nodes": [
+                     {"state": "CHANGES_REQUESTED", "author": {"login": "bob"}}]}}
+        self.check("waiting", reviewRequests=requests("bob"), **asked)
+        self.check("fix", reviewRequests=requests("carol"), **asked)
+        self.check("fix", reviewRequests=requests("bob"), mergeable="CONFLICTING", **asked)
+
+    def test_unresolved(self):
+        pr = own(node(reviewThreads={
+            "totalCount": 4, "nodes": [
+                {"isResolved": True}, {"isResolved": False}, {"isResolved": False}]},
+            reviews={"nodes": [{"comments": {"nodes": [   # 未送信の下書き
+                {"replyTo": None}, {"replyTo": {"id": "x"}}]}}]}))
+        self.assertEqual((pr["unresolved"], pr["unresolved_more"]), (1, True))
+
+
+class Relations(unittest.TestCase):
+    def test_relations(self):
+        self.assertEqual(own(node())["relations"], ["author"])
+        self.assertEqual(own(node(assignees={"nodes": [{"login": "me"}]}))["relations"],
+                         ["author", "assignee"])
+        self.assertEqual(others("requested", "assignee")["relations"], ["reviewer", "assignee"])
+        self.assertEqual(others("reviewed")["relations"], ["reviewer"])
+        self.assertEqual(others("assignee")["author"], "alice")
+
+    def test_deleted_author(self):
+        pr = d.normalize_pr(node(author=None), "me", {"requested"})
+        self.assertEqual((pr["author"], pr["relations"]), ("ghost", ["reviewer"]))
+
+    def test_requested(self):
+        pr = others("requested", reviewRequests=requests("bob", "me"))
+        self.assertEqual(pr["my_review"], {"state": "requested", "team": False, "again": False})
+        pr = others("requested", reviewRequests=requests("bob", None))
+        self.assertEqual(pr["my_review"], {"state": "requested", "team": True, "again": False})
+
+    def test_requested_again(self):
+        # 変更依頼のあとで、もう一度レビューを頼まれた
+        pr = others("requested", "reviewed", reviewRequests=requests("me"),
+                    viewerLatestReview={"state": "CHANGES_REQUESTED"})
+        self.assertEqual(pr["my_review"], {"state": "requested", "team": False, "again": True})
+        pr = others("requested", reviewRequests=requests("me"), viewerLatestReview={"state": "PENDING"})
+        self.assertFalse(pr["my_review"]["again"])
+
+    def test_reviewed(self):
+        def state(opinion, latest):
+            reviews = {"nodes": [{"state": "APPROVED", "author": {"login": "bob"}}] + (
+                [{"state": opinion, "author": {"login": "me"}}] if opinion else [])}
+            return others("reviewed", latestOpinionatedReviews=reviews,
+                          viewerLatestReview={"state": latest})["my_review"]["state"]
+        self.assertEqual(state("CHANGES_REQUESTED", "COMMENTED"), "changes_requested")
+        self.assertEqual(state("APPROVED", "APPROVED"), "approved")
+        self.assertEqual(state(None, "COMMENTED"), "commented")
+        self.assertEqual(state("DISMISSED", "DISMISSED"), "dismissed")
+
+    def test_not_reviewer(self):
+        self.assertIsNone(own(node(reviewRequests=requests("bob")))["my_review"])
+        self.assertIsNone(others("assignee")["my_review"])
+
+    def test_lanes(self):
+        def check(want, *found, **over):
+            self.assertEqual(others(*found, **over)["lane"], want)
+        def reviewed(state):
+            return {"viewerLatestReview": {"state": state}}
+        check("review", "requested")
+        check("review", "requested", "reviewed", reviewRequests=requests("me"))   # 再依頼
+        check("review", "requested", "assignee")
+        check("assigned", "assignee")
+        check("assigned", "reviewed", "assignee", **reviewed("APPROVED"))
+        check("reviewed", "reviewed", **reviewed("APPROVED"))
+        check("replied", "reviewed", **reviewed("CHANGES_REQUESTED"))
+        check("replied", "reviewed", **reviewed("COMMENTED"))
+        check("misc", "reviewed", **reviewed("DISMISSED"))
+        # 他の人の PR の状態は、自分の番かどうかに関係しない
+        check("reviewed", "reviewed", mergeable="CONFLICTING", **reviewed("APPROVED"))
+        check("replied", "reviewed", reviewDecision="APPROVED", **reviewed("COMMENTED"))
+        check("misc", "requested", isDraft=True)
+        check("stale", "requested", updatedAt="2020-01-01T00:00:00Z")
+
+
+class Tones(unittest.TestCase):
+    BROKEN = {"reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING",
+              "statusCheckRollup": rollup("FAILURE"), "reviewThreads": THREAD}
+
+    def check(self, pr, turn, **want):
+        self.assertEqual(pr["turn"], turn)
+        self.assertEqual({k: pr["tones"][k] for k in want}, want)
+
+    def test_author_side_work(self):
+        def all_are(tone):
+            return dict.fromkeys(("review", "ci", "conflict", "unresolved"), tone)
+        self.check(own(node(**self.BROKEN)), "me", **all_are("me"))
+        self.check(others("requested", **self.BROKEN), "me", my_review="me", **all_are("other"))
+        self.check(others("assignee", **self.BROKEN), "me", **all_are("me"))
+        self.check(own(node(updatedAt="2020-01-01T00:00:00Z", **self.BROKEN)), "other", **all_are("other"))
+
+    def test_own(self):
+        ok = {"statusCheckRollup": rollup("SUCCESS")}
+        self.check(own(node(**ok)), "me", review="me", ci="done")
+        self.check(own(node(reviewRequests=requests("bob"), **ok)), "others", review="others", ci="done")
+        self.check(own(node(reviewDecision="APPROVED", **ok)), "done", review="done", ci="done")
+        self.check(own(node(isDraft=True)), "me", review="other", draft="me")
+
+    def test_others(self):
+        self.check(others("requested", statusCheckRollup=rollup("SUCCESS"), reviewDecision="APPROVED"),
+                   "me", my_review="me", review="other", ci="other")
+        for state, tone in (("APPROVED", "done"), ("CHANGES_REQUESTED", "others"), ("COMMENTED", "others")):
+            self.check(others("reviewed", viewerLatestReview={"state": state}), tone, my_review=tone)
+
+
+def session(**over):
+    raw = {"sessionId": "local_a-1", "title": "s", "isArchived": False, "lastActivityAt": 1}
+    raw.update(over)
+    return d.parse_session(raw)
+
+
+def entry(**over):
+    e = {"prNumber": 1, "repo": "o/r", "host": "github.com", "branch": "feat/x"}
+    e.update(over)
+    return e
+
+
+REPOS = {"/o/r": "o/r", "/o/other": "o/other"}
+
+
+class Linking(unittest.TestCase):
+    pr = own(node())
+
+    def linked(self, **over):
+        return d.is_linked(session(**over), self.pr, REPOS.get)
+
+    def test_own(self):
+        self.assertTrue(self.linked(prs=[entry(own=True)]))
+        self.assertTrue(self.linked(prs=[entry(own=True, repo="O/R")]))
+        self.assertTrue(self.linked(prs=[entry(own=True, unvouched=True)]))
+
+    def test_other_pr(self):
+        self.assertFalse(self.linked(prs=[entry(own=True, prNumber=2)]))
+        self.assertFalse(self.linked(prs=[entry(own=True, repo="o/other")]))
+        self.assertFalse(self.linked(prs=[entry(own=True, host="ghe.example.com")]))
+
+    def test_only_read(self):
+        # リリースノート作成やレビューなど、PR を読んだだけのセッション
+        self.assertFalse(self.linked(prs=[entry()]))
+        self.assertFalse(self.linked(prs=[entry(onlySeen=True)]))
+        self.assertFalse(self.linked(prs=[entry(notOwnRead=True)],
+                                     writtenBranches=["/o/r\0feat/x"]))
+
+    def test_dismissed_or_inherited(self):
+        self.assertFalse(self.linked(prs=[entry(own=True, dismissed=True)]))
+        self.assertFalse(self.linked(prs=[entry(own=True, inherited=True)]))
+        self.assertTrue(self.linked(prs=[entry(own=True, inherited=True)],
+                                    writtenBranches=["/o/r\0feat/x"]))
+
+    def test_written_branch_without_entry(self):
+        self.assertTrue(self.linked(writtenBranches=["/o/r\0feat/x"]))
+        self.assertFalse(self.linked(writtenBranches=["/o/r\0feat/y"]))
+
+    def test_same_branch_name_in_other_repo(self):
+        self.assertFalse(self.linked(writtenBranches=["/o/other\0feat/x"]))
+        self.assertFalse(self.linked(writtenBranches=["/o/other\0feat/x"], prs=[entry()]))
+        self.assertFalse(self.linked(branch="feat/x", cwd="/o/other"))
+
+    def test_session_branch(self):
+        self.assertTrue(self.linked(branch="feat/x", cwd="/o/r"))
+        self.assertFalse(self.linked(branch="feat/x", cwd="/gone"))
+
+    def test_worked_branch_needs_entry(self):
+        self.assertTrue(self.linked(workedBranches=["feat/x"], prs=[entry()]))
+        self.assertFalse(self.linked(workedBranches=["feat/x"]))
+        self.assertFalse(self.linked(workedBranches=["feat/x"], prs=[entry(onlySeen=True)]))
+
+    def test_gone_folder_falls_back_to_entry(self):
+        self.assertTrue(self.linked(writtenBranches=["/gone\0feat/x"], prs=[entry()]))
+        self.assertFalse(self.linked(writtenBranches=["/gone\0feat/x"]))
+
+    def test_fork(self):
+        pr = own(node(headRepository={"nameWithOwner": "me/r"}))
+        self.assertTrue(d.is_linked(session(writtenBranches=["/f\0feat/x"]), pr, {"/f": "me/r"}.get))
+        # fork から出した PR に、base 側の同名ブランチの作業を紐づけない
+        self.assertFalse(d.is_linked(session(writtenBranches=["/o/r\0feat/x"]), pr, REPOS.get))
+        gone = own(node(headRepository=None))
+        self.assertFalse(d.is_linked(session(writtenBranches=["/x\0feat/x"]), gone, REPOS.get))
+
+    def test_others_pr_needs_written_branch(self):
+        pr = others("requested")
+        def linked(**over):
+            return d.is_linked(session(**over), pr, REPOS.get)
+        # レビューのためにブランチを手元に出しただけのセッション
+        self.assertFalse(linked(branch="feat/x", cwd="/o/r"))
+        self.assertFalse(linked(workedBranches=["feat/x"], prs=[entry()]))
+        self.assertTrue(linked(writtenBranches=["/o/r\0feat/x"]))
+        # フォルダが消えていて、リポジトリを確かめられない
+        self.assertFalse(linked(writtenBranches=["/gone\0feat/x"], prs=[entry()]))
+        # fork が削除されていて、ブランチのリポジトリがわからない
+        pr = others("requested", headRepository=None)
+        self.assertFalse(linked(writtenBranches=["/o/r\0feat/x"]))
+
+    def test_order(self):
+        own = [entry(own=True)]
+        ss = [session(sessionId="local_1", prs=own, isArchived=True, lastActivityAt=9),
+              session(sessionId="local_2", prs=own, lastActivityAt=1),
+              session(sessionId="local_3", prs=own, lastActivityAt=5),
+              session(sessionId="local_4")]
+        self.assertEqual([s["id"] for s in d.sessions_for(self.pr, ss, REPOS.get)],
+                         ["local_3", "local_2", "local_1"])
+
+    def test_remote_url(self):
+        for url in ("git@github.com:O/r.git", "https://github.com/o/r", "https://github.com/o/r.git\n",
+                    "ssh://git@github.com/o/r.git", "git@github.com-work:o/r.git",
+                    "ssh://git@ssh.github.com:443/o/r.git", "https://x@github.com/o/r/"):
+            self.assertEqual(d.parse_remote(url), "o/r", url)
+        for url in ("", "git@gitlab.com:o/r.git", "https://evilgithub.com/o/r"):
+            self.assertIsNone(d.parse_remote(url), url)
+
+
+class LoadSessions(unittest.TestCase):
+    def test_broken_files_are_skipped(self):
+        with tempfile.TemporaryDirectory() as root:
+            for name, body in (("local_1.json", '{"sessionId": "local_1"}'), ("local_2.json", "{"),
+                               ("local_3.json", "[]"), ("local_4.json", '{"sessionId": "x;y"}'),
+                               ("local_5.json", '{"sessionId": "local_5", "prs": {}, "branch": 3,'
+                                                ' "writtenBranches": [1, "nosep"]}'),
+                               ("other.json", '{"sessionId": "local_9"}')):
+                with open(os.path.join(root, name), "w") as f:
+                    f.write(body)
+            self.assertEqual(sorted(s["id"] for s in d.load_sessions(root)), ["local_1", "local_5"])
+
+    def test_missing_dir(self):
+        self.assertEqual(d.load_sessions("/nonexistent"), [])
+
+
+class Fetch(unittest.TestCase):
+    @staticmethod
+    def page(nodes, cursor=None, count=0):
+        return {"issueCount": count, "nodes": nodes,
+                "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}}
+
+    def search(self, pages, errors=False):
+        return d.fetch_search("x", lambda terms, cursor: ("me", pages[cursor], errors))
+
+    def test_pages(self):
+        n2 = node(number=2, url="https://github.com/o/r/pull/2")
+        group = self.search({None: self.page([node()], "c"), "c": self.page([n2])})
+        self.assertEqual(([n["number"] for n in group["nodes"]], group["partial"]), ([1, 2], False))
+
+    def test_partial(self):
+        self.assertTrue(self.search({None: self.page([node()])}, errors=True)["partial"])
+        self.assertTrue(self.search({None: self.page([None, node()])})["partial"])
+        self.assertTrue(self.search({None: self.page([node()], count=1001)})["partial"])
+        self.assertTrue(self.search({None: self.page([], "c"), "c": self.page([], "c")})["partial"])
+        self.assertFalse(self.search({None: self.page([])})["partial"])
+
+    def test_all_searches_are_merged(self):
+        a = node(author={"login": "alice"})
+        b = node(number=2, url="https://github.com/o/r/pull/2")
+        hits = {"author:@me": [b], "review-requested:@me -author:@me": [a],
+                "reviewed-by:@me -author:@me": [a], "assignee:@me -author:@me": [a]}
+        groups, failures = d.fetch_all(lambda q, c: ("me", self.page(hits[q]), False))
+        prs = {p["number"]: p for p in d.merge_groups(groups)}
+        self.assertEqual((len(prs), failures), (2, {}))
+        self.assertEqual(prs[1]["relations"], ["reviewer", "assignee"])
+        self.assertEqual(prs[2]["relations"], ["author"])
+
+    def test_people_come_before_bots(self):
+        bot = node(author={"login": "renovate", "__typename": "Bot"})
+        person = node(number=2, url="https://github.com/o/r/pull/2", updatedAt="2026-01-01T00:00:00Z",
+                      author={"login": "alice", "__typename": "User"})
+        group = {"viewer": "me", "nodes": [bot, person], "partial": False, "at": 1}
+        self.assertEqual([p["author"] for p in d.merge_groups({"requested": group})],
+                         ["alice", "renovate"])
+
+    def test_duplicate_pages_make_one_row(self):
+        group = {"viewer": "me", "nodes": [node(), node()], "partial": False, "at": 1}
+        self.assertEqual(len(d.merge_groups({"author": group})), 1)
+
+    def test_one_search_fails(self):
+        def query(q, c):
+            if q.startswith("assignee"):
+                raise d.GhError("rate_limit")
+            if q.startswith("reviewed"):
+                raise KeyError("x")
+            return "me", self.page([]), False
+        groups, failures = d.fetch_all(query)
+        self.assertEqual(sorted(groups), ["author", "requested"])
+        self.assertEqual(failures, {"assignee": "rate_limit", "reviewed": "other"})
+
+    def test_error_kinds(self):
+        for code, err, want in (
+                (4, "", "auth"), (1, "gh: Bad credentials (HTTP 401)", "auth"),
+                (1, "error connecting to api.github.com", "offline"),
+                (1, 'Post "https://api.github.com/graphql": tls: failed to verify', "offline"),
+                (1, "API rate limit exceeded", "rate_limit"), (1, "?", "other")):
+            self.assertEqual(d.classify_gh_error(code, err), want)
+
+    def run_fake_gh(self, script):
+        with tempfile.TemporaryDirectory() as root:
+            gh = os.path.join(root, "gh")
+            with open(gh, "w") as f:
+                f.write("#!/bin/sh\n" + script)
+            os.chmod(gh, 0o755)
+            with mock.patch.dict(os.environ, PR_DASH_GH=gh):
+                return d.fetch_search("author:@me")
+
+    def test_gh_process(self):
+        body = json.dumps({"data": {"viewer": {"login": "me"}, "search": self.page([node()])}})
+        self.assertEqual(len(self.run_fake_gh("echo '%s'" % body)["nodes"]), 1)
+        self.assertEqual(self.run_fake_gh("echo '%s'; exit 1" % body)["partial"], True)
+        for script, want in (("exit 4", "auth"), ("echo '{\"data\":null}'; exit 1", "other"),
+                             ("echo not-json", "other")):
+            with self.assertRaises(d.GhError) as e:
+                self.run_fake_gh(script)
+            self.assertEqual(e.exception.kind, want)
+
+    def test_gh_missing(self):
+        with mock.patch.dict(os.environ, PR_DASH_GH="/nonexistent/gh"):
+            with self.assertRaises(d.GhError) as e:
+                d.fetch_search("author:@me")
+        self.assertEqual(e.exception.kind, "gh_missing")
+
+
+class Cache(unittest.TestCase):
+    def settle(self, cache, **kw):
+        cache.snapshot(**kw)
+        for _ in range(200):
+            snap = cache.snapshot()
+            if not snap["refreshing"]:
+                return snap
+            time.sleep(0.01)
+        self.fail("refresh did not finish")
+
+    @staticmethod
+    def group(*nodes, partial=False):
+        return {"viewer": "me", "nodes": list(nodes), "partial": partial, "at": time.time()}
+
+    def full(self, **over):
+        return dict({k: self.group() for k, _, _ in d.SEARCHES}, **over)
+
+    def test_error_keeps_previous_list(self):
+        fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
+                                       ({}, {"author": "offline"}), KeyError("x")])
+        cache = d.PrCache(fetch)
+        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
+            self.assertEqual(len(self.settle(cache)["prs"]), 1)
+            for kind in ("offline", "other"):
+                snap = self.settle(cache, force=True)
+                self.assertEqual((len(snap["prs"]), snap["error"]["kind"]), (1, kind))
+
+    def test_failed_search_is_reported(self):
+        n2 = node(number=2, url="https://github.com/o/r/pull/2", author={"login": "alice"})
+        first = self.full(requested=self.group(n2, partial=True))
+        del first["assignee"]
+        second = self.full()
+        del second["requested"]
+        fetch = mock.Mock(side_effect=[(first, {"assignee": "offline"}),
+                                       (second, {"requested": "rate_limit"}), (self.full(), {})])
+        cache = d.PrCache(fetch)
+        def summary(snap):
+            return [(p["label"], p["kind"], p["previous"]) for p in snap["problems"]]
+        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
+            snap = self.settle(cache)
+            self.assertIsNone(snap["error"])
+            self.assertEqual(summary(snap), [("レビューを依頼されたPR", "partial", False),
+                                             ("アサインされたPR", "failed", False)])
+            snap = self.settle(cache, force=True)   # 失敗した検索は、前回の結果を残す
+            self.assertEqual(summary(snap), [("レビューを依頼されたPR", "failed", True)])
+            self.assertEqual([p["number"] for p in snap["prs"]], [2])
+            snap = self.settle(cache, force=True)
+            self.assertEqual((snap["problems"], snap["prs"]), ([], []))
+
+    def test_partial_then_failed(self):
+        second = self.full()
+        del second["requested"]
+        fetch = mock.Mock(side_effect=[(self.full(requested=self.group(partial=True)), {}),
+                                       (second, {"requested": "offline"}),
+                                       ({}, {"author": "offline"})])
+        cache = d.PrCache(fetch)
+        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
+            self.settle(cache)
+            for _ in range(2):   # すべて失敗しても、欠けの情報は残る
+                snap = self.settle(cache, force=True)
+                problem = snap["problems"][0]
+                self.assertEqual((problem["kind"], problem["previous"], problem["partial"]),
+                                 ("failed", True, True))
+
+    def test_account_switch_drops_previous(self):
+        second = {k: dict(g, viewer="you") for k, g in self.full().items() if k != "author"}
+        fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
+                                       (second, {"author": "offline"})])
+        cache = d.PrCache(fetch)
+        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
+            self.settle(cache)
+            snap = self.settle(cache, force=True)
+        self.assertEqual((snap["prs"], snap["problems"][0]["previous"]), ([], False))
+
+    def test_reviewed_after_stale_request(self):
+        asked = node(author={"login": "alice"}, reviewRequests=requests("me"))
+        done = node(author={"login": "alice"}, viewerLatestReview={"state": "APPROVED"})
+        groups = {"requested": dict(self.group(asked), at=1), "reviewed": dict(self.group(done), at=2)}
+        self.assertEqual(d.merge_groups(groups)[0]["my_review"]["state"], "approved")
+
+    def test_not_refetched_while_fresh(self):
+        fetch = mock.Mock(return_value=(self.full(), {}))
+        cache = d.PrCache(fetch)
+        self.settle(cache)
+        self.settle(cache, force=True)   # 最短間隔の内側
+        self.assertEqual(fetch.call_count, 1)
+
+
+class Launch(unittest.TestCase):
+    def launch(self, running, force=False, in_use=False):
+        answers = [running, None]
+        with mock.patch.object(d, "running_version", side_effect=answers), \
+                mock.patch.object(d, "VERSION", "0.10.0"), \
+                mock.patch.object(d, "port_in_use", return_value=in_use), \
+                mock.patch.object(d, "ask") as ask, \
+                mock.patch.object(d, "open_window") as window, \
+                mock.patch.object(d.subprocess, "Popen") as popen:
+            d.launch(force)
+        spawned = popen.call_args[0][0][2:] if popen.called else None
+        return spawned, ask.called, window.called
+
+    def test_launch(self):
+        self.assertEqual(self.launch(None), (["--open"], False, False))
+        self.assertEqual(self.launch(None, in_use=True), (None, False, False))
+        self.assertEqual(self.launch("0.10.0"), (None, False, False))
+        self.assertEqual(self.launch("0.11.0"), (None, False, False))
+        self.assertEqual(self.launch("0.10.0", True), (None, False, True))
+        self.assertEqual(self.launch("0.9.0"), ([], True, False))
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.server = d.Server(("127.0.0.1", 0), d.Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def req(self, method, path, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        self.addCleanup(c.close)
+        c.request(method, path, headers=headers or {})
+        r = c.getresponse()
+        return r.status, r.read().decode("utf-8")
+
+    def test_pages(self):
+        for path in ("/", "/app.js", "/style.css", "/health"):
+            self.assertEqual(self.req("GET", path)[0], 200, path)
+        for path in ("/../pr_dashboard.py", "/pr_dashboard.py"):
+            self.assertEqual(self.req("GET", path)[0], 404, path)
+
+    def test_foreign_host(self):
+        for host in ("evil.example", "evil.example:%d" % self.port):
+            self.assertEqual(self.req("GET", "/api/prs", {"Host": host})[0], 403)
+
+    def test_api(self):
+        pr = own(node())
+        snap = {"prs": [pr], "problems": [], "fetched_at": 1, "error": None, "refreshing": False}
+        with mock.patch.object(d.CACHE, "snapshot", return_value=snap), \
+                mock.patch.object(d, "load_sessions", return_value=[session(prs=[entry(own=True)])]):
+            status, body = self.req("GET", "/api/prs")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["prs"][0]["sessions"],
+                         [{"id": "local_a-1", "title": "s", "archived": False}])
+
+    def test_broken_surrogate_in_title(self):
+        snap = {"prs": [own(node())]}
+        bad = session(title="x\ud83d", prs=[entry(own=True)])
+        with mock.patch.object(d.CACHE, "snapshot", return_value=snap), \
+                mock.patch.object(d, "load_sessions", return_value=[bad]):
+            self.assertEqual(self.req("GET", "/api/prs")[0], 200)
+
+    def test_archived_session_is_not_opened(self):
+        with mock.patch.object(d, "load_sessions", return_value=[session(isArchived=True)]), \
+                mock.patch.object(d, "open_session") as opened:
+            self.assertEqual(self.req("POST", "/api/sessions/local_a-1/open",
+                                      {"X-PR-Dashboard": "1"})[0], 403)
+            opened.assert_not_called()
+
+    def test_quit_needs_header(self):
+        self.assertEqual(self.req("POST", "/api/quit")[0], 403)
+        self.assertEqual(self.req("GET", "/health")[0], 200)
+
+    def test_open_is_whitelisted(self):
+        head = {"X-PR-Dashboard": "1"}
+        with mock.patch.object(d, "load_sessions", return_value=[session()]), \
+                mock.patch.object(d, "open_session", return_value=True) as opened:
+            self.assertEqual(self.req("POST", "/api/sessions/local_a-1/open")[0], 403)
+            self.assertEqual(self.req("POST", "/api/sessions/local_zzz/open", head)[0], 403)
+            self.assertEqual(self.req("POST", "/api/sessions/last/open", head)[0], 404)
+            self.assertEqual(self.req("GET", "/api/sessions/local_a-1/open", head)[0], 404)
+            opened.assert_not_called()
+            self.assertEqual(self.req("POST", "/api/sessions/local_a-1/open", head)[0], 200)
+            opened.assert_called_once_with("local_a-1")
+
+    def test_open_command(self):
+        with mock.patch.object(d.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            d.open_session("local_a-1")
+        self.assertEqual(run.call_args[0][0],
+                         ["/usr/bin/open", "claude://code/continue?session=local_a-1"])
+
+
+if __name__ == "__main__":
+    unittest.main()
