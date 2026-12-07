@@ -31,6 +31,11 @@ class HookFilter(unittest.TestCase):
                         "gh -R o/r pr ready 1", "gh pr review 1 --approve", "gh run rerun 1",
                         "gh api -X POST repos/o/r/pulls/1/comments",
                         "gh api repos/o/r/pulls/1 --method=PATCH",
+                        "gh api repos/o/r/issues/1/comments -f body=x",
+                        "gh api repos/o/r/issues/1/comments -fbody=x",
+                        "gh api repos/o/r/pulls -F draft=true", "gh api x --field a=b",
+                        "gh api x --raw-field=a=b", "gh api x --input - <<'E'\n{}\nE",
+                        "gh api 'repos/o/r/x?a=1&b=2' -X POST", "gh api \"x?a=1&b=2\" -XDELETE",
                         "gh api graphql -f query='\nmutation { x }'"):
             self.assertTrue(hook.should_refresh(bash(command)), command)
             self.assertTrue(hook.should_refresh(bash(command, "PostToolUseFailure")), command)
@@ -103,6 +108,18 @@ class HookProcess(unittest.TestCase):
 
 
 class HooksJson(unittest.TestCase):
+    def test_shell_form(self):
+        """args を知らない版の Claude Code でも、フックが余計な出力をしないようにする。"""
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
+            hooks = json.load(f)["hooks"]
+        handlers = [h for groups in hooks.values() for g in groups for h in g["hooks"]]
+        self.assertFalse([h for h in handlers if "args" in h])
+        commands = [h["command"] for h in handlers if "hook.py" in h["command"]]
+        self.assertEqual(commands, ['/usr/bin/env python3 "${CLAUDE_PLUGIN_ROOT}/hook.py"'] * 6)
+        p = subprocess.run(["/bin/sh", "-c", commands[0]], input=b"{}", capture_output=True,
+                           env=dict(os.environ, CLAUDE_PLUGIN_ROOT=ROOT))
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"", b""))
+
     def test_async(self):
         with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
@@ -282,6 +299,16 @@ class Watch(unittest.TestCase):
     def test_unknown_author_is_shown(self):
         self.run_polls([], [note(1, 1, number=404)])
         self.assertEqual(self.titles(), ["t1"])
+
+    def test_bot_check_stops_after_failure(self):
+        w = self.watcher()
+        self.run_polls([], [note(1, 1, number=404), note(2, 2), note(3, 3)], w=w)
+        self.assertEqual([p for p, _ in self.gh.calls if p != n.PATH], ["repos/o/r/pulls/404"])
+        self.assertEqual(self.titles(), ["t1", "t2", "t3"])
+        self.gh.bots = {"2"}   # 次の回では、また問い合わせる
+        self.run_polls([note(2, 9)], w=w)
+        self.assertEqual(self.gh.calls[-1][0], "repos/o/r/pulls/2")
+        self.assertEqual(len(self.shown), 3)
 
     def test_many_are_summarized(self):
         self.run_polls([], [note(i, i) for i in range(1, 6)])

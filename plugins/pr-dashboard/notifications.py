@@ -102,6 +102,7 @@ class Watcher:
         self._newest = datetime.datetime.min
         self._errors = 0
         self._bots = {}        # PR のパス -> 作成者が bot か
+        self._asking = True    # この回で、PR の作成者をまだ問い合わせてよいか
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -158,6 +159,7 @@ class Watcher:
         if not self._banners:
             return
         rows = []
+        self._asking = True
         for item in fresh:
             m = PR_URL_RE.fullmatch(item["subject"].get("url") or "")
             label = LABELS.get(item["reason"])
@@ -172,8 +174,11 @@ class Watcher:
     def _is_bot(self, path):
         """PR の作成者が bot か。わからなければ、知らせそびれないよう bot でないとみなす。"""
         if path not in self._bots:
+            if not self._asking:
+                return False
             status, _, body = self._get(path, None)
             if status != 200:
+                self._asking = False   # オフラインや制限中に、問い合わせを続けない
                 return False
             self._bots[path] = (json.loads(body).get("user") or {}).get("type") == "Bot"
         return self._bots[path]

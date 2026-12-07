@@ -605,7 +605,10 @@ class Http(unittest.TestCase):
         """別サイトのページからは、再取得を起こせず、データも得られない。"""
         with mock.patch.object(d.CACHE, "snapshot") as snapshot:
             for path in ("/api/prs", "/api/prs?force=1"):
-                self.assertEqual(self.req("GET", path), (200, json.dumps({"version": d.VERSION})))
+                status, body = self.req("GET", path)
+                # prs などは、まだデータのない 0.1.0 の画面が止まらないための値
+                self.assertEqual((status, json.loads(body)), (200, {
+                    "version": d.VERSION, "prs": None, "problems": [], "error": None}))
             snapshot.assert_not_called()
 
     def test_broken_surrogate_in_title(self):

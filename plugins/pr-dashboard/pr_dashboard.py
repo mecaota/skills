@@ -765,7 +765,8 @@ class Handler(BaseHTTPRequestHandler):
             # 別サイトのページから、GitHub の再取得を起こせないようにする。版だけは返し、
             # このヘッダーを付けない 0.1.0 の画面が、新しい版を読み込み直せるようにする
             if not self._own_page():
-                return self._send(200, json.dumps({"version": VERSION}),
+                return self._send(200, json.dumps({"version": VERSION, "prs": None,
+                                                   "problems": [], "error": None}),
                                   "application/json; charset=utf-8")
             data = CACHE.snapshot(force=parts.query == "force=1")
             data["version"] = VERSION

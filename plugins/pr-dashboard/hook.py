@@ -16,7 +16,10 @@ CHANGES = re.compile(
     r"|\bgh\b[^|;&\n]*\spr\s+(?:create|new|edit|merge|close|reopen|ready|review|comment"
     r"|update-branch|revert)\b"
     r"|\bgh\b[^|;&\n]*\srun\s+(?:rerun|cancel)\b"
-    r"|\bgh\s+api\b[^|;&\n]*\s(?:-X\s*|--method[\s=]+)[\"']?(?:POST|PUT|PATCH|DELETE)\b"
+    # URL の & や改行を含むことがあるので、gh api だけは区切りを見ない(余分な再取得は許す)
+    r"|\bgh\s+api\b[\s\S]*\s(?:-X[\s=]*|--method[\s=]+)[\"']?(?:POST|PUT|PATCH|DELETE)\b"
+    # -f などを付けると、gh は POST にする。graphql では読み取りにも付くので、下で mutation を探す
+    r"|\bgh\s+api\b(?!\s+graphql\b)[\s\S]*\s(?:-f|--field\b|--raw-field\b|--input\b)"
     r"|\bgh\s+api\s+graphql\b[\s\S]*\bmutation\b", re.I)
 
 

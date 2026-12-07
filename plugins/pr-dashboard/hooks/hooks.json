@@ -18,21 +18,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
             "if": "Bash(git *)"
           },
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
             "if": "Bash(gh *)"
           }
@@ -43,11 +35,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true
           }
         ]
@@ -59,21 +47,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
             "if": "Bash(git *)"
           },
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true,
             "if": "Bash(gh *)"
           }
@@ -85,11 +65,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env",
-            "args": [
-              "python3",
-              "${CLAUDE_PLUGIN_ROOT}/hook.py"
-            ],
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/hook.py\"",
             "async": true
           }
         ]

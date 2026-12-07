@@ -98,6 +98,12 @@ macOS の通知だけを止めるには、`~/.claude/settings.json` に次を加
 { "env": { "PR_DASH_NOTIFY": "0" } }
 ```
 
+この設定(`PR_DASH_PORT` も同じ)は、ターミナルから手動で起動するサーバーには効きません。その場合は、サーバーを停止してから、環境変数を付けて起動します。
+
+```bash
+PR_DASH_NOTIFY=0 "$(ls -td ~/.claude/plugins/cache/mecaota-skills/pr-dashboard/*/ | head -1)launch.sh" --open
+```
+
 連動をすべて止めるには、プラグインを無効にして、サーバーを停止します。
 
 ### 限界
