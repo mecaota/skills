@@ -246,7 +246,12 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .turn.others { --tone-fg: var(--fgColor-success); --tone-bar: var(--borderColor-success-emphasis); }
 .turn.done { --tone-fg: var(--fgColor-done); --tone-bar: var(--borderColor-done-emphasis); }
 .turn.other { --tone-fg: var(--fgColor-neutral); --tone-bar: var(--borderColor-neutral-emphasis); }
-.turn > h2 { display: flex; align-items: center; gap: var(--base-size-8); margin-bottom: var(--base-size-8); color: var(--tone-fg); font: var(--text-title-shorthand-medium); }
+.turn > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--base-size-8); margin-bottom: var(--base-size-8); color: var(--tone-fg); font: var(--text-title-shorthand-medium); }
+.turn > h2 button { display: flex; align-items: center; gap: var(--base-size-8); margin-left: calc(var(--base-size-8) * -1); padding: 0 var(--base-size-8); border: 0; border-radius: var(--borderRadius-medium);
+  background: transparent; color: inherit; text-align: start; }
+.turn > h2 button > svg { color: var(--fgColor-muted); }
+.turn > h2 button:hover { background: var(--button-invisible-bgColor-hover); }
+.turn > h2 button:active { background: var(--button-invisible-bgColor-active); }
 
 /* ---------- DataTable */
 .scroll { overflow-x: auto; }

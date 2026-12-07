@@ -24,7 +24,7 @@ const TURNS = [
     ["stale", "しばらく更新なし", "30日以上更新がないPR"],
   ]],
 ];
-const LANE_LIMIT = 8;   // これより多い区分は、畳んで表示する
+const LANE_LIMIT = 8;   // 1つの区分で、はじめに表示する件数
 const RELATIONS = {
   author: "自分が作成",
   reviewer: "レビュー担当",
@@ -87,6 +87,12 @@ const ICONS = {
   ],
   "check-circle": [
     "M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm1.5 0a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm10.28-1.72-4.5 4.5a.75.75 0 0 1-1.06 0l-2-2a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l1.47 1.47 3.97-3.97a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Z",
+  ],
+  "chevron-down": [
+    "M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z",
+  ],
+  "chevron-right": [
+    "M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z",
   ],
   "circle-slash": [
     "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM3.965 13.096a6.5 6.5 0 0 0 9.131-9.131ZM1.5 8a6.474 6.474 0 0 0 1.404 4.035l9.131-9.131A6.499 6.499 0 0 0 1.5 8Z",
@@ -151,7 +157,8 @@ const ICONS = {
 let data = null;
 let relation = "all";
 let filter = "all";
-const expanded = new Set();
+const expanded = new Set();   // 全件を表示している区分
+const folded = new Set(loadSetting("folded", Array.isArray, []));   // 畳んでいるまとまり(TURNS のキー)
 let lastBoard = "";
 let connectionLost = false;
 let actionError = "";
@@ -313,7 +320,7 @@ function laneRows(key, name, hint, items, showAll) {
     el("tbody", "", ...(open ? items : items.slice(0, LANE_LIMIT)).map(row))];
   if (!showAll && items.length > LANE_LIMIT) {
     const more = el("button", "btn small invisible", icon(open ? "fold" : "unfold"),
-      open ? "折りたたむ" : `ほか${items.length - LANE_LIMIT}件を表示`);
+      open ? `はじめの${LANE_LIMIT}件だけを表示` : `ほか${items.length - LANE_LIMIT}件を表示`);
     more.type = "button";
     more.dataset.key = `more ${key}`;
     more.setAttribute("aria-expanded", String(open));
@@ -325,6 +332,24 @@ function laneRows(key, name, hint, items, showAll) {
     bodies[1].append(withRole(el("tr", "", cell), "row"));
   }
   return bodies.map((b) => withRole(b, "rowgroup"));
+}
+
+// まとまりの見出し。畳んでいても、条件に合うPRがあることがわかるようにする
+function turnHeading(turn, label, total, narrowed) {
+  const open = !folded.has(turn);
+  const button = el("button", "", icon(open ? "chevron-down" : "chevron-right"), label, el("span", "counter", String(total)));
+  button.type = "button";
+  button.dataset.key = `turn ${turn}`;
+  button.setAttribute("aria-expanded", String(open));
+  button.addEventListener("click", () => {
+    if (!folded.delete(turn)) folded.add(turn);
+    saveSetting("folded", [...folded]);
+    render();
+  });
+  const heading = el("h2", "", button,
+    !open && narrowed ? el("span", "detail", `条件に合うPRが${total}件あります`) : null);
+  heading.id = `turn-${turn}`;
+  return heading;
 }
 
 function message(title, text, name = "git-pull-request") {
@@ -355,8 +380,8 @@ function boardContent(prs) {
   const groups = TURNS.map(([turn, label, lanes]) => {
     const total = shown.filter((p) => p.turn === turn).length;
     if (!total) return null;
-    const heading = el("h2", "", label, el("span", "counter", String(total)));
-    heading.id = `turn-${turn}`;
+    const heading = turnHeading(turn, label, total, filter !== "all" || relation !== "all" || words.length > 0);
+    if (folded.has(turn)) return el("section", `turn ${turn}`, heading);
     const columns = ["PR", "レビュー", "CI", "コメント", "Claudeセッション"]
       .map((t) => withRole(el("th", "", t), "columnheader", { scope: "col" }));
     const table = el("table", "table",
@@ -422,7 +447,7 @@ function render() {
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
   const key = JSON.stringify([prs, data && data.error, data && data.problems, connectionLost, relation, filter,
-    [...expanded],
+    [...expanded], [...folded],
     $("search").value, Math.floor(Date.now() / 60000)]);
   if (key === lastBoard) return;
   lastBoard = key;
