@@ -186,6 +186,24 @@ class Poke(unittest.TestCase):
         self.idle()
         self.assertEqual(self.count, 4)
 
+    def test_after_display(self):
+        self.cache.snapshot()
+        self.idle()
+        self.cache.snapshot()
+        self.idle()
+        self.assertEqual(self.count, 1)
+        self.cache.poke()
+        self.idle()
+        self.assertEqual(self.count, 3)
+
+    def test_first_display_after_poke(self):
+        self.cache.poke()   # 画面を開く前のイベント
+        self.idle()
+        for _ in range(2):
+            self.cache.snapshot()
+            self.idle()
+        self.assertEqual(self.count, 3)   # 最初の表示でだけ、取得し直す
+
 
 class Endpoint(unittest.TestCase):
     def test_refresh(self):

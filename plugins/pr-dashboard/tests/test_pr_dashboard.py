@@ -477,11 +477,10 @@ class Cache(unittest.TestCase):
         fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
                                        ({}, {"author": "offline"}), KeyError("x")])
         cache = d.PrCache(fetch)
-        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
-            self.assertEqual(len(self.settle(cache)["prs"]), 1)
-            for kind in ("offline", "other"):
-                snap = self.settle(cache, force=True)
-                self.assertEqual((len(snap["prs"]), snap["error"]["kind"]), (1, kind))
+        self.assertEqual(len(self.settle(cache)["prs"]), 1)
+        for kind in ("offline", "other"):
+            snap = self.settle(cache, force=True)
+            self.assertEqual((len(snap["prs"]), snap["error"]["kind"]), (1, kind))
 
     def test_failed_search_is_reported(self):
         n2 = node(number=2, url="https://github.com/o/r/pull/2", author={"login": "alice"})
@@ -494,16 +493,15 @@ class Cache(unittest.TestCase):
         cache = d.PrCache(fetch)
         def summary(snap):
             return [(p["label"], p["kind"], p["previous"]) for p in snap["problems"]]
-        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
-            snap = self.settle(cache)
-            self.assertIsNone(snap["error"])
-            self.assertEqual(summary(snap), [("レビューを依頼されたPR", "partial", False),
-                                             ("アサインされたPR", "failed", False)])
-            snap = self.settle(cache, force=True)   # 失敗した検索は、前回の結果を残す
-            self.assertEqual(summary(snap), [("レビューを依頼されたPR", "failed", True)])
-            self.assertEqual([p["number"] for p in snap["prs"]], [2])
-            snap = self.settle(cache, force=True)
-            self.assertEqual((snap["problems"], snap["prs"]), ([], []))
+        snap = self.settle(cache)
+        self.assertIsNone(snap["error"])
+        self.assertEqual(summary(snap), [("レビューを依頼されたPR", "partial", False),
+                                         ("アサインされたPR", "failed", False)])
+        snap = self.settle(cache, force=True)   # 失敗した検索は、前回の結果を残す
+        self.assertEqual(summary(snap), [("レビューを依頼されたPR", "failed", True)])
+        self.assertEqual([p["number"] for p in snap["prs"]], [2])
+        snap = self.settle(cache, force=True)
+        self.assertEqual((snap["problems"], snap["prs"]), ([], []))
 
     def test_partial_then_failed(self):
         second = self.full()
@@ -512,22 +510,20 @@ class Cache(unittest.TestCase):
                                        (second, {"requested": "offline"}),
                                        ({}, {"author": "offline"})])
         cache = d.PrCache(fetch)
-        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
-            self.settle(cache)
-            for _ in range(2):   # すべて失敗しても、欠けの情報は残る
-                snap = self.settle(cache, force=True)
-                problem = snap["problems"][0]
-                self.assertEqual((problem["kind"], problem["previous"], problem["partial"]),
-                                 ("failed", True, True))
+        self.settle(cache)
+        for _ in range(2):   # すべて失敗しても、欠けの情報は残る
+            snap = self.settle(cache, force=True)
+            problem = snap["problems"][0]
+            self.assertEqual((problem["kind"], problem["previous"], problem["partial"]),
+                             ("failed", True, True))
 
     def test_account_switch_drops_previous(self):
         second = {k: dict(g, viewer="you") for k, g in self.full().items() if k != "author"}
         fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
                                        (second, {"author": "offline"})])
         cache = d.PrCache(fetch)
-        with mock.patch.object(d, "MIN_REFRESH_SEC", 0):
-            self.settle(cache)
-            snap = self.settle(cache, force=True)
+        self.settle(cache)
+        snap = self.settle(cache, force=True)
         self.assertEqual((snap["prs"], snap["problems"][0]["previous"]), ([], False))
 
     def test_reviewed_after_stale_request(self):
@@ -536,11 +532,36 @@ class Cache(unittest.TestCase):
         groups = {"requested": dict(self.group(asked), at=1), "reviewed": dict(self.group(done), at=2)}
         self.assertEqual(d.merge_groups(groups)[0]["my_review"]["state"], "approved")
 
-    def test_not_refetched_while_fresh(self):
+    def test_no_fetch_by_time(self):
         fetch = mock.Mock(return_value=(self.full(), {}))
         cache = d.PrCache(fetch)
         self.settle(cache)
-        self.settle(cache, force=True)   # 最短間隔の内側
+        with mock.patch.object(d.time, "monotonic", return_value=time.monotonic() + 86400):
+            for _ in range(3):
+                self.settle(cache)
+            self.assertEqual(fetch.call_count, 1)   # 時間が経っても、自動では取得しない
+        self.settle(cache, force=True)
+        self.settle(cache, force=True)   # 続けて押しても、無視しない
+        self.assertEqual(fetch.call_count, 3)
+
+    def test_no_retry_until_forced(self):
+        fetch = mock.Mock(side_effect=[({}, {"author": "auth"}), (self.full(), {})])
+        cache = d.PrCache(fetch)
+        for _ in range(3):
+            snap = self.settle(cache)
+            self.assertEqual((snap["prs"], snap["error"]["kind"]), (None, "auth"))
+        self.assertEqual(fetch.call_count, 1)
+        snap = self.settle(cache, force=True)
+        self.assertEqual((snap["prs"], snap["error"]), ([], None))
+
+    def test_force_while_running(self):
+        gate = threading.Event()
+        fetch = mock.Mock(side_effect=lambda: gate.wait(5) and (self.full(), {}))
+        cache = d.PrCache(fetch)
+        for _ in range(3):
+            self.assertTrue(cache.snapshot(force=True)["refreshing"])
+        gate.set()
+        self.settle(cache)
         self.assertEqual(fetch.call_count, 1)
 
 

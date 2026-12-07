@@ -28,8 +28,6 @@ URL = "http://127.0.0.1:%d/" % PORT
 SESSIONS_DIR = os.environ.get("PR_DASH_SESSIONS_DIR") or os.path.join(
     HOME, "Library", "Application Support", "Claude", "claude-code-sessions")
 STALE_DAYS = 30       # これより長く更新がない PR は、一覧の最後に回す
-REFRESH_SEC = 60      # 画面が開いている間、GitHub を読み直す間隔
-MIN_REFRESH_SEC = 5   # 手動更新の最短間隔
 POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
@@ -464,7 +462,7 @@ def merge_groups(groups):
 
 
 class PrCache:
-    """GitHub の結果を持ち、古くなったら裏で1本だけ読み直す。"""
+    """GitHub の結果を持ち、必要なときに裏で1本だけ読み直す。時間が経っただけでは読み直さない。"""
 
     def __init__(self, fetch=fetch_all):
         self._fetch = fetch
@@ -473,6 +471,7 @@ class PrCache:
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
         self._poking = False
         self._running = False
+        self._shown = False   # 画面に一度でも渡したか
         self._tried_at = None
         self._groups = {}
         self._prs = None
@@ -481,10 +480,15 @@ class PrCache:
         self._error = None
 
     def snapshot(self, force=False):
+        """今の結果を返す。GitHub を読むのは、起動後の最初の表示と、更新ボタン(force)だけ。
+
+        失敗しても自動ではやり直さない。画面に理由を出し、更新ボタンに任せる。
+        """
         with self._lock:
-            age = None if self._tried_at is None else time.monotonic() - self._tried_at
-            limit = MIN_REFRESH_SEC if force else REFRESH_SEC
-            if not self._running and (age is None or age >= limit):
+            # 画面を開く前にイベントで取得していても、古いことがあるので、最初の表示では取得する
+            wanted = force or not self._shown
+            self._shown = True
+            if wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
             return {"prs": self._prs, "problems": self._problems,

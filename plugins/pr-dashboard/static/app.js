@@ -175,6 +175,13 @@ function ago(ms) {
   return `${Math.floor(day / 365)}年前`;
 }
 
+// 今日なら時刻だけ、ほかの日なら日付も付ける
+function clock(ms) {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.getMonth() + 1}/${at.getDate()} ${time}`;
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 
 // 文字を補うだけなので、読み上げの対象にしない
@@ -327,7 +334,7 @@ function message(title, text, name = "git-pull-request") {
 function boardContent(prs) {
   if (!prs) {
     if (data && data.error) return [message("PRを取得できませんでした",
-      `${data.error.message}解決したら「再取得」を押してください。`, "alert")];
+      `${data.error.message}解決したら「更新」を押してください。`, "alert")];
     if (connectionLost) return [message("ダッシュボードに接続できません", "", "alert")];
     return [message("PRを読み込んでいます", "")];
   }
@@ -385,15 +392,18 @@ function render() {
   const notices = [];
   if (connectionLost) notices.push("ダッシュボードのサーバーが止まっています。新しいClaudeセッションを開くと起動します。");
   if (actionError) notices.push(actionError);
-  if (data && data.error && prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。`);
+  if (data && data.error && prs) notices.push(`${data.error.message} 前回取得した内容を表示しています。解決したら「更新」を押してください。`);
   if (data) {
+    let failed = false;
     for (const p of data.problems) {
       if (p.kind === "partial") {
         notices.push(`「${p.label}」の一部を取得できませんでした。組織のSSO認可などを確認してください。`);
       } else {
+        failed = true;
         notices.push(`「${p.label}」を取得できませんでした。${p.previous ? `前回の内容${p.partial ? "(一部が欠けています)" : ""}を表示しています。` : "一覧には含まれていません。"}${p.message}`);
       }
     }
+    if (failed && !data.error) notices.push("解決したら「更新」を押してください。");
   }
   $("notice").hidden = !notices.length;
   const noticeText = notices.join("\n");
@@ -402,11 +412,11 @@ function render() {
     $("notice-text").replaceChildren(...notices.map((t) => el("p", "", t)));
   }
 
-  const busy = Boolean(data && data.refreshing);
+  const busy = Boolean(data && data.refreshing && !connectionLost);
   $("refresh").setAttribute("aria-disabled", String(busy));   // disabled にすると、フォーカスが外れる
   $("refresh").classList.toggle("loading", busy);
-  $("freshness").textContent = data && data.refreshing ? "更新中"
-    : data && data.fetched_at ? `${ago(data.fetched_at * 1000)}に取得`.replace("今に", "今") : "";
+  $("freshness").textContent = busy ? "更新中"
+    : data && data.fetched_at ? `最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})` : "";
   const fixes = (prs || []).filter((p) => p.turn === "me").length;
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
