@@ -474,6 +474,7 @@ class PrCache:
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
         self._poking = False
         self._running = False
+        self._redo = False    # 取得中に更新ボタンが押されたか
         self._shown = False   # 画面に一度でも渡したか
         self._tried_at = None
         self._groups = {}
@@ -491,7 +492,9 @@ class PrCache:
             # 画面を開く前にイベントで取得していても、古いことがあるので、最初の表示では取得する
             wanted = force or not self._shown
             self._shown = True
-            if wanted and not self._running:
+            if force and self._running:
+                self._redo = True   # 押す前に始まった取得には、最新の変化が入っていないことがある
+            elif wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
             return {"prs": self._prs, "problems": self._problems,
@@ -534,6 +537,11 @@ class PrCache:
             self._refresh()
 
     def _refresh(self):
+        while self._refresh_once():
+            pass
+
+    def _refresh_once(self):
+        """1回取得する。続けてもう1回取得するなら True を返す。"""
         groups, failures, prs = {}, {}, None
         try:
             groups, failures = self._fetch()
@@ -545,15 +553,17 @@ class PrCache:
         except Exception:   # 想定外の応答でも、画面を「読み込み中」のまま止めない
             groups, failures = {}, {"author": "other"}
         with self._lock:
-            self._running = False
+            redo = self._running = self._redo
+            self._redo = False
             self._tried_at = time.monotonic()
             if not groups:   # すべて失敗
                 self._error = GhError(next(iter(failures.values()))).as_dict()
-                return
+                return redo
             self._error = None
             self._problems = search_problems(merged, groups, failures)
             self._groups, self._prs = merged, prs
             self._fetched_at = time.time()
+            return redo
 
 
 def search_problems(merged, groups, failures):

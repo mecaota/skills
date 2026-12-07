@@ -572,9 +572,10 @@ class Cache(unittest.TestCase):
         cache = d.PrCache(fetch)
         for _ in range(3):
             self.assertTrue(cache.snapshot(force=True)["refreshing"])
+        self.assertEqual(fetch.call_count, 1)   # 並行しては取得しない
         gate.set()
         self.settle(cache)
-        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(fetch.call_count, 2)   # 取得中に押された分は、終わってから1回にまとめる
 
 
 class Launch(unittest.TestCase):
