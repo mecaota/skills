@@ -43,6 +43,21 @@ class View(unittest.TestCase):
             self.assertEqual([p["n"] for p in got["shown"]], shown)
             self.assertEqual([p["n"] for p in got["excluded"]], excluded)
 
+    def test_pending_dependencies(self):
+        prs = ("[{n: 1, repo: 'example-org/x', dependencies: true, pending: true},"
+               " {n: 2, repo: 'example-org/x', dependencies: true, pending: false},"
+               " {n: 3, repo: 'Alice/x', dependencies: true, pending: true}]")
+        for owner, hide, shown, excluded in (
+                ("", "true", [1, 3], [2]),
+                ("", "false", [1, 2, 3], []),
+                ("example-org", "true", [1], [2]),   # Organizationの絞り込みは、pending でも効く
+                ("gone", "true", [], [])):
+            got = self.js("splitScope(%s, '%s', %s)" % (prs, owner, hide))
+            self.assertEqual([p["n"] for p in got["shown"]], shown)
+            self.assertEqual([p["n"] for p in got["excluded"]], excluded)
+        self.assertEqual(self.js("ownerChoices(%s, '', true)" % prs),
+                         [["", 2], ["Alice", 1], ["example-org", 1]])
+
     def test_owner(self):
         prs = ("[{n: 1, repo: 'example-org/x', dependencies: true}, {n: 2, repo: 'example-org/y'},"
                " {n: 3, repo: 'Alice/x'}, {n: 4, repo: 'example-org-2/x'}]")
