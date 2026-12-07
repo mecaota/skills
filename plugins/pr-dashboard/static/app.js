@@ -159,6 +159,7 @@ let relation = "all";
 let filter = "all";
 const expanded = new Set();   // 全件を表示している区分
 const folded = new Set(loadSetting("folded", Array.isArray, []));   // 畳んでいるまとまり(TURNS のキー)
+let owner = loadSetting("owner", (v) => typeof v === "string", "");   // 空なら、すべて
 let hideDependencies = loadSetting("hide-dependencies", (v) => typeof v === "boolean", true);
 let lastBoard = "";
 let connectionLost = false;
@@ -312,6 +313,22 @@ function renderFilters(prs) {
   renderFilterRow("filters", FILTERS, filter, related, (key) => { filter = key; });
 }
 
+function renderOwners(prs) {
+  const more = data && data.problems.length ? "+" : "";
+  const choices = ownerChoices(prs, owner, hideDependencies);
+  const key = JSON.stringify([choices, more]);
+  if ($("owner").dataset.choices !== key) {   // 開いている途中の選択肢を、むやみに作り直さない
+    $("owner").dataset.choices = key;
+    $("owner").replaceChildren(...choices.map(([name, count]) => {
+      const option = el("option", "", `${name || "すべて"}(${count}${more}件)`);
+      option.value = name;
+      return option;
+    }));
+  }
+  $("owner").value = owner;
+  $("owner").classList.toggle("active", owner !== "");
+}
+
 function laneRows(key, name, hint, items, showAll) {
   const open = showAll || expanded.has(key) || items.length <= LANE_LIMIT;
   const heading = el("th", "group", el("strong", "", name), el("span", "", `${items.length}件`),
@@ -359,7 +376,8 @@ function message(title, text, name = "git-pull-request") {
 
 // 一覧から外しているPRの説明。0件のときに「PRがない」と誤解されないようにする
 function scopeNote({ excluded }) {
-  return excluded.length ? `dependenciesのPRを${excluded.length}件除外しています。` : "";
+  return (owner ? `Organizationを「${owner}」に絞り込んでいます。` : "")
+    + (excluded.length ? `dependenciesのPRを${excluded.length}件除外しています。` : "");
 }
 
 // all は取得したすべてのPR、scope は一覧に含めるPR(splitScope の結果)
@@ -378,7 +396,7 @@ function boardContent(all, scope) {
     return [message("オープン中のPRはありません", "自分が作成したPRや、レビュー担当・アサインになったPRが、ここに並びます。")];
   }
   const note = scopeNote(scope);
-  if (!prs.length) return [message("表示するPRはありません", note, "search")];
+  if (!prs.length) return [message("表示するPRはありません", `${note}${owner ? "Organizationを「すべて」にすると、ほかのPRも表示します。" : ""}`, "search")];
   const match = FILTERS.find((f) => f[0] === filter)[2];
   const related = RELATION_FILTERS.find((f) => f[0] === relation)[2];
   const words = $("search").value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -405,7 +423,7 @@ function boardContent(all, scope) {
     scroll.dataset.label = heading.id;
     return el("section", `turn ${turn}`, heading, scroll);
   }).filter(Boolean);
-  if (filter === "all" && relation === "all" && !words.length && !data.problems.length
+  if (filter === "all" && relation === "all" && !owner && !words.length && !data.problems.length
       && !prs.some((p) => p.turn === "me")) {
     const old = prs.filter((p) => p.lane === "stale"
       && (awaitsMe(p) || (isMine(p) && p.problem))).length;
@@ -421,9 +439,10 @@ function boardContent(all, scope) {
 
 function render() {
   const all = data && data.prs;
-  const scope = splitScope(all || [], hideDependencies);
+  const scope = splitScope(all || [], owner, hideDependencies);
   const prs = all && scope.shown;   // 件数や一覧には、除外したあとのPRだけを使う
   renderFilters(scope.shown);
+  renderOwners(all || []);
   for (const id of ["scope", "relations", "filters", "search-box"]) $(id).hidden = !(all && all.length);
   $("hide-dependencies").checked = hideDependencies;
   $("excluded").textContent = scope.excluded.length ? `${scope.excluded.length}件を除外中` : "";
@@ -460,7 +479,7 @@ function render() {
   document.title = fixes ? `(${fixes}) PR ダッシュボード` : "PR ダッシュボード";
 
   // 内容が同じなら描き直さない(操作中のフォーカスや選択を失わないため)
-  const key = JSON.stringify([all, hideDependencies, data && data.error, data && data.problems, connectionLost, relation, filter,
+  const key = JSON.stringify([all, owner, hideDependencies, data && data.error, data && data.problems, connectionLost, relation, filter,
     [...expanded], [...folded],
     $("search").value, Math.floor(Date.now() / 60000)]);
   if (key === lastBoard) return;
@@ -523,6 +542,11 @@ async function openSession(id) {
 
 $("refresh").addEventListener("click", () => {
   if ($("refresh").getAttribute("aria-disabled") !== "true") poll(true);
+});
+$("owner").addEventListener("change", (event) => {
+  owner = event.target.value;
+  saveSetting("owner", owner);
+  render();
 });
 $("hide-dependencies").addEventListener("change", (event) => {
   hideDependencies = event.target.checked;

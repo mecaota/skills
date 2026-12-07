@@ -159,6 +159,16 @@ button:focus-visible { outline-offset: var(--focus-outline-offset); }
 .scope { display: flex; flex-wrap: wrap; align-items: center; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
 .excluded { color: var(--fgColor-muted); font: var(--text-body-shorthand-small); }
 
+/* ---------- Select */
+.owner { display: inline-flex; align-items: center; gap: var(--base-size-8); min-width: 0; margin-right: var(--base-size-8); white-space: nowrap; }
+.select { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.select select { min-width: 0; max-width: 100%; height: var(--control-medium-size); padding: 0 var(--base-size-32) 0 var(--control-medium-paddingInline-normal); overflow: hidden; text-overflow: ellipsis;
+  border: var(--borderWidth-thin) solid var(--control-borderColor-rest); border-radius: var(--borderRadius-medium); background: var(--bgColor-default); box-shadow: var(--shadow-inset);
+  color: inherit; appearance: none; cursor: pointer; }
+.select select.active { border-color: var(--control-borderColor-selected); }
+.select select:focus-visible { border-color: var(--borderColor-accent-emphasis); outline-offset: -1px; }
+.select svg { position: absolute; right: var(--base-size-8); color: var(--fgColor-muted); pointer-events: none; }
+
 /* ---------- Checkbox */
 .checkbox { display: inline-flex; align-items: center; gap: var(--base-size-8); cursor: pointer; }
 .checkbox input {

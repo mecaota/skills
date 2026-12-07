@@ -19,8 +19,20 @@ function saveSetting(key, value) {
   }
 }
 
-// 一覧に含めるPR(shown)と、dependencies の除外で隠したPR(excluded)に分ける
-function splitScope(prs, hideDependencies) {
+const ownerOf = (pr) => pr.repo.split("/")[0];
+
+// 一覧に含めるPR(shown)と、dependencies の除外で隠したPR(excluded)に分ける。
+// owner が空なら、すべてのOrganizationを含める
+function splitScope(prs, owner, hideDependencies) {
+  const owned = prs.filter((p) => !owner || ownerOf(p) === owner);
   const hidden = (p) => hideDependencies && p.dependencies;
-  return { shown: prs.filter((p) => !hidden(p)), excluded: prs.filter(hidden) };
+  return { shown: owned.filter((p) => !hidden(p)), excluded: owned.filter(hidden) };
+}
+
+// Organizationの選択肢([Organization, 件数])。選択中のOrganizationは、PRがなくなっても残す
+function ownerChoices(prs, owner, hideDependencies) {
+  const names = new Set(prs.map(ownerOf));
+  if (owner) names.add(owner);
+  const sorted = [...names].sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
+  return ["", ...sorted].map((name) => [name, splitScope(prs, name, hideDependencies).shown.length]);
 }

@@ -37,11 +37,23 @@ class View(unittest.TestCase):
 
 
     def test_dependencies(self):
-        prs = "[{n: 1, dependencies: true}, {n: 2, dependencies: false}]"
+        prs = "[{n: 1, repo: 'a/x', dependencies: true}, {n: 2, repo: 'a/x', dependencies: false}]"
         for hide, shown, excluded in (("true", [2], [1]), ("false", [1, 2], [])):
-            got = self.js("splitScope(%s, %s)" % (prs, hide))
+            got = self.js("splitScope(%s, '', %s)" % (prs, hide))
             self.assertEqual([p["n"] for p in got["shown"]], shown)
             self.assertEqual([p["n"] for p in got["excluded"]], excluded)
+
+    def test_owner(self):
+        prs = ("[{n: 1, repo: 'example-org/x', dependencies: true}, {n: 2, repo: 'example-org/y'},"
+               " {n: 3, repo: 'Alice/x'}, {n: 4, repo: 'example-org-2/x'}]")
+        got = self.js("splitScope(%s, 'example-org', true)" % prs)
+        self.assertEqual([p["n"] for p in got["shown"]], [2])
+        self.assertEqual([p["n"] for p in got["excluded"]], [1])
+        self.assertEqual(self.js("ownerChoices(%s, '', true)" % prs),
+                         [["", 3], ["Alice", 1], ["example-org", 1], ["example-org-2", 1]])
+        self.assertEqual(self.js("ownerChoices(%s, '', false)" % prs)[2], ["example-org", 2])
+        self.assertEqual(self.js("splitScope(%s, 'gone', true).shown" % prs), [])
+        self.assertIn(["gone", 0], self.js("ownerChoices(%s, 'gone', true)" % prs))
 
 
 if __name__ == "__main__":
