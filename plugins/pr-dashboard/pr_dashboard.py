@@ -748,6 +748,10 @@ class Handler(BaseHTTPRequestHandler):
         return (self.headers.get("Host") or "") in (
             "127.0.0.1:%d" % port, "localhost:%d" % port)
 
+    def _own_page(self):
+        """独自ヘッダーは、別サイトのページからは(プリフライトなしに)付けられない。"""
+        return self.headers.get("X-PR-Dashboard") == "1"
+
     def do_GET(self):
         if not self._host_ok():
             return self._send(403, "forbidden")
@@ -758,6 +762,11 @@ class Handler(BaseHTTPRequestHandler):
         if parts.path == "/health":
             return self._send(200, "pr-dashboard " + VERSION)
         if parts.path == "/api/prs":
+            # 別サイトのページから、GitHub の再取得を起こせないようにする。版だけは返し、
+            # このヘッダーを付けない 0.1.0 の画面が、新しい版を読み込み直せるようにする
+            if not self._own_page():
+                return self._send(200, json.dumps({"version": VERSION}),
+                                  "application/json; charset=utf-8")
             data = CACHE.snapshot(force=parts.query == "force=1")
             data["version"] = VERSION
             if data["prs"] is not None:
@@ -769,8 +778,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, "not found")
 
     def do_POST(self):
-        # 独自ヘッダーは別サイトのページからは(プリフライトなしに)付けられない
-        if not self._host_ok() or self.headers.get("X-PR-Dashboard") != "1":
+        if not self._host_ok() or not self._own_page():
             return self._send(403, "forbidden")
         if self.path == "/api/quit":   # 新しい版の launch が、古い版を止めるときに使う
             self._send(200, "bye")

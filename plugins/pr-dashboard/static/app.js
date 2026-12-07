@@ -439,7 +439,8 @@ function markScrollable() {
 
 async function load(force) {
   try {
-    const res = await fetch(force ? "/api/prs?force=1" : "/api/prs");
+    const res = await fetch(force ? "/api/prs?force=1" : "/api/prs",
+      { headers: { "X-PR-Dashboard": "1" } });
     if (!res.ok) throw new Error(String(res.status));
     const next = await res.json();
     if (data && data.version !== next.version) return location.reload();   // 新しい版に替わった
