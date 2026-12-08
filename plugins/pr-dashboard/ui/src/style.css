@@ -44,12 +44,13 @@ button.notify.selected [data-component="leadingVisual"] { color: var(--fgColor-a
 /* 開閉のボタンは、開いていても押した見た目にしない */
 button.toggle[aria-expanded="true"]:not(:hover, :active) { background: transparent; }
 
-/* ---------- 次に動く人の4色。赤=danger、黄=attention、緑=success、灰=neutral */
+/* ---------- 次に動く人の4色と、マージ済み。赤=danger、黄=attention、緑=success、灰=neutral、紫=done(GitHub のマージ済みと同じ) */
 .turn { margin-top: var(--base-size-24); }
 .turn.me { --tone-fg: var(--fgColor-danger); --tone-bar: var(--borderColor-danger-emphasis); }
 .turn.done { --tone-fg: var(--fgColor-attention); --tone-bar: var(--borderColor-attention-emphasis); }
 .turn.others { --tone-fg: var(--fgColor-success); --tone-bar: var(--borderColor-success-emphasis); }
 .turn.other { --tone-fg: var(--fgColor-neutral); --tone-bar: var(--borderColor-neutral-emphasis); }
+.turn.merged { --tone-fg: var(--fgColor-done); --tone-bar: var(--borderColor-done-emphasis); }
 .turn-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--base-size-8);
   position: sticky; top: calc(var(--heading-top) - 1px); z-index: 1;   /* 1px 重ねて、端数の隙間から下の行が見えないようにする */
   margin-inline: calc(var(--base-size-8) * -1); padding: calc(var(--base-size-4) + 1px) var(--base-size-8) var(--base-size-8); background: var(--bgColor-default); }
@@ -57,6 +58,7 @@ button.toggle[aria-expanded="true"]:not(:hover, :active) { background: transpare
 .turn-heading [data-component="text"] { display: flex; align-items: center; gap: var(--base-size-8); }
 
 /* ---------- 一覧 */
+.merged-problem { margin-top: var(--base-size-24); }
 .table tr > :first-child { border-inline-start: var(--borderWidth-thicker) solid var(--tone-bar); }
 .table th, .table td { min-width: 0; }
 .table .main { font-weight: var(--base-text-weight-normal); }

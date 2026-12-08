@@ -25,6 +25,9 @@ export const TURNS = [
     ["misc", "他の人の下書きなど", ""],
     ["stale", "しばらく更新なし", "30日以上更新がないPR"],
   ]],
+  ["merged", "マージ済み", [
+    ["merged", "最近マージされたPR", "マージから7日以内のPR"],
+  ]],
 ];
 export const LANE_LIMIT = 8;   // 1つの区分で、はじめに表示する件数
 export const RELATIONS = {
@@ -60,13 +63,14 @@ export const RELATION_FILTERS = [
 ];
 export const isMine = (p) => p.relations.includes("author");
 export const awaitsMe = (p) => Boolean(p.my_review && p.my_review.state === "requested");
+// 状態の絞り込みは、これからの作業を探すためのものなので、マージ済みのPRを含めない
 export const FILTERS = [
   ["all", "すべての状態", () => true],
   ["pending", "submit待ち", (p) => p.pending],
   ["mine", "要レビュー", awaitsMe],
   ["theirs", "他の人のレビュー待ち", (p) => isMine(p) && p.requested],
-  ["changes", "変更依頼あり", (p) => p.review === "changes_requested"],
-  ["approved", "承認済み", (p) => p.review === "approved"],
+  ["changes", "変更依頼あり", (p) => !p.merged_at && p.review === "changes_requested"],
+  ["approved", "承認済み", (p) => !p.merged_at && p.review === "approved"],
   ["ci", "CI失敗", (p) => p.ci.state === "failure"],
   ["conflict", "コンフリクト", (p) => p.conflict],
   ["unresolved", "未解決の指摘", (p) => p.unresolved > 0],

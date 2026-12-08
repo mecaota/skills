@@ -28,6 +28,18 @@ def node(**over):
     return n
 
 
+NO_PRS = {"viewer": "me", "nodes": [], "partial": False, "at": 0}
+
+
+def new_cache(fetch, fetch_pending=None, fetch_merged=lambda: NO_PRS):
+    """gh を呼ばない PrCache。"""
+    return d.PrCache(fetch, fetch_pending, fetch_merged)
+
+
+def days_ago(days):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+
+
 def own(raw):
     return d.normalize_pr(raw, "me", {"author"})
 
@@ -495,6 +507,71 @@ class Pending(unittest.TestCase):
                 self.assertEqual(f.read().splitlines()[-4:], ["-f", "ids[]=A", "-f", "ids[]=B"])
 
 
+class Merged(unittest.TestCase):
+    def merged(self, login="alice", at=1, **over):
+        return node(mergedAt=days_ago(at), author={"login": login}, **over)
+
+    def test_not_my_turn(self):
+        """作業が残っているように見える PR でも、マージされていれば、どの作業にも数えない。"""
+        for login in ("me", "alice"):
+            pr = d.normalize_merged(self.merged(
+                login, isDraft=True, updatedAt=days_ago(40), reviewDecision="CHANGES_REQUESTED"), "me")
+            self.assertEqual((pr["lane"], pr["turn"]), ("merged", "merged"))
+            self.assertEqual((pr["pending"], pr["requested"], pr["draft"], pr["conflict"], pr["unresolved"], pr["my_review"]),
+                             (False, False, False, False, 0, None))
+            self.assertEqual(set(pr["tones"].values()), {"other"})
+        self.assertEqual(d.lane(dict(pr, pending=True)), "merged")
+
+    def test_relations(self):
+        assigned = {"assignees": {"nodes": [{"login": "me"}]}}
+        for raw, want in (
+                (self.merged("me"), ["author"]),
+                (self.merged("me", viewerLatestReview={"state": "COMMENTED"}, **assigned), ["author", "assignee"]),
+                (self.merged(**assigned), ["assignee"]),
+                (self.merged(viewerLatestReview={"state": "APPROVED"}, **assigned), ["reviewer", "assignee"]),
+                (self.merged(viewerLatestReview={"state": "PENDING"}), ["reviewer"]),
+                (self.merged(), ["reviewer"])):   # レビューを依頼されたまま、マージされた
+            self.assertEqual(d.normalize_merged(raw, "me")["relations"], want)
+
+    def test_my_review(self):
+        pr = d.normalize_merged(self.merged(viewerLatestReview={"state": "APPROVED"}), "me")
+        self.assertEqual(pr["my_review"]["state"], "approved")
+        # 承認したあとに、送信していない下書きが残っている
+        mine = {"nodes": [{"state": "APPROVED", "author": {"login": "me"}}]}
+        pr = d.normalize_merged(self.merged(viewerLatestReview={"state": "PENDING"}, latestReviews=mine,
+                                            latestOpinionatedReviews=mine), "me")
+        self.assertEqual((pr["my_review"]["state"], pr["pending"]), ("approved", False))
+
+    def test_seven_days(self):
+        at = 1767225600   # 2026-01-01T00:00:00Z
+        for passed, expired in ((0, False), (7 * 86400 - 1, False), (7 * 86400, False), (7 * 86400 + 1, True)):
+            with mock.patch.object(d.time, "time", return_value=at + passed):
+                self.assertEqual(d.is_expired({"merged_at": "2026-01-01T00:00:00Z"}), expired, passed)
+        self.assertFalse(d.is_expired(own(node(updatedAt=days_ago(40)))))   # open の PR は消さない
+
+    def test_order(self):
+        def numbered(number, at, **over):
+            return self.merged(at=at, number=number, url="u%d" % number, **over)
+        bot = numbered(1, 1)
+        bot["author"] = {"login": "renovate", "__typename": "Bot"}
+        # 更新日時ではなく、マージの日時で並べる
+        group = dict(NO_PRS, nodes=[bot, numbered(2, 3), numbered(3, 2, updatedAt=days_ago(5)), numbered(4, 2)])
+        prs = d.add_merged([own(node(updatedAt=days_ago(60))), own(node(url="u4", number=4))], group)
+        self.assertEqual([(p["number"], p["turn"]) for p in prs],
+                         [(1, "other"), (3, "merged"), (4, "merged"), (2, "merged"), (1, "merged")])
+
+    def test_query(self):
+        for _, _, terms in d.SEARCHES:   # 対象は、open の一覧と同じ
+            self.assertIn(terms.split()[0], d.MERGED_TERMS)
+        self.assertIn("type: ISSUE_ADVANCED", d.MERGED_QUERY)   # ISSUE では OR が効かず、0件になる
+        body = {"viewer": {"login": "me"}, "search": Fetch.page([self.merged()])}
+        with mock.patch.object(d, "gh_graphql", side_effect=lambda q, f, pick: (pick(body), False)) as gh, \
+                mock.patch.object(d.time, "time", return_value=1767225600):
+            self.assertEqual(len(d.fetch_merged()["nodes"]), 1)
+        gh.assert_called_once_with(d.MERGED_QUERY, [
+            "q=is:pr is:merged merged:>=2025-12-25T00:00:00Z sort:updated-desc " + d.MERGED_TERMS], mock.ANY)
+
+
 class Tones(unittest.TestCase):
     BROKEN = {"reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING",
               "statusCheckRollup": rollup("FAILURE"), "reviewThreads": THREAD}
@@ -756,7 +833,7 @@ class Cache(unittest.TestCase):
     def test_error_keeps_previous_list(self):
         fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
                                        ({}, {"author": "offline"}), KeyError("x")])
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         self.assertEqual(len(self.settle(cache)["prs"]), 1)
         for kind in ("offline", "other"):
             snap = self.settle(cache, force=True)
@@ -770,7 +847,7 @@ class Cache(unittest.TestCase):
         del second["requested"]
         fetch = mock.Mock(side_effect=[(first, {"assignee": "offline"}),
                                        (second, {"requested": "rate_limit"}), (self.full(), {})])
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         def summary(snap):
             return [(p["label"], p["kind"], p["previous"]) for p in snap["problems"]]
         snap = self.settle(cache)
@@ -789,7 +866,7 @@ class Cache(unittest.TestCase):
         fetch = mock.Mock(side_effect=[(self.full(requested=self.group(partial=True)), {}),
                                        (second, {"requested": "offline"}),
                                        ({}, {"author": "offline"})])
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         self.settle(cache)
         for _ in range(2):   # すべて失敗しても、欠けの情報は残る
             snap = self.settle(cache, force=True)
@@ -801,7 +878,7 @@ class Cache(unittest.TestCase):
         second = {k: dict(g, viewer="you") for k, g in self.full().items() if k != "author"}
         fetch = mock.Mock(side_effect=[(self.full(author=self.group(node())), {}),
                                        (second, {"author": "offline"})])
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         self.settle(cache)
         snap = self.settle(cache, force=True)
         self.assertEqual((snap["prs"], snap["problems"][0]["previous"]), ([], False))
@@ -824,7 +901,7 @@ class Cache(unittest.TestCase):
                 raise result
             return result
         fetch = mock.Mock(return_value=(self.full(author=self.group(main)), {}))
-        cache = d.PrCache(fetch, fetch_pending)
+        cache = new_cache(fetch, fetch_pending)
         cache.snapshot()
         self.assertTrue(started.wait(5))
         # ふつうの一覧は、補助の取得を待たずに出す
@@ -864,7 +941,7 @@ class Cache(unittest.TestCase):
         scan = mock.Mock(side_effect=slow)
         fetch = mock.Mock(side_effect=lambda: (self.full(author=self.group(
             node(number=fetch.call_count, repository=org))), {}))
-        cache = d.PrCache(fetch, scan)
+        cache = new_cache(fetch, scan)
         cache.snapshot()
         self.assertTrue(started.wait(5))
         for n in (2, 3, 4):
@@ -879,18 +956,65 @@ class Cache(unittest.TestCase):
     def test_account_switch_during_scan(self):
         org = {"nameWithOwner": "example-org/r", "owner": {"__typename": "Organization", "login": "example-org"}}
         hidden = node(number=2, url="https://github.com/example-org/r/pull/2", repository=org, **pending())
-        cache = d.PrCache(mock.Mock(return_value=(self.full(author=self.group(node(repository=org))), {})),
+        cache = new_cache(mock.Mock(return_value=(self.full(author=self.group(node(repository=org))), {})),
                           mock.Mock(return_value=dict(self.group(hidden), viewer="you")))
         self.assertEqual([p["number"] for p in self.settle(cache)["prs"]], [1])
 
     def test_pending_without_organization(self):
         fetch_pending = mock.Mock()
-        cache = d.PrCache(mock.Mock(return_value=(self.full(author=self.group(node())), {})), fetch_pending)
+        cache = new_cache(mock.Mock(return_value=(self.full(author=self.group(node())), {})), fetch_pending)
         self.settle(cache)
         fetch_pending.assert_not_called()
-        cache = d.PrCache(mock.Mock(return_value=({}, {"author": "offline"})), fetch_pending)
+        cache = new_cache(mock.Mock(return_value=({}, {"author": "offline"})), fetch_pending)
         self.settle(cache)
         fetch_pending.assert_not_called()
+
+    def test_merged(self):
+        merged = node(number=2, url="https://github.com/o/r/pull/2", mergedAt=days_ago(6))
+        bad = [self.group({"url": "x"})] + [   # 想定外の応答
+            self.group(node(number=3, url="u3", mergedAt=at)) for at in (None, 1, "2026-12-08T00:00:00.000Z")]
+        fetch_merged = mock.Mock(side_effect=[
+            self.group(merged), d.GhError("rate_limit"), KeyError("x"), *bad, self.group(partial=True), self.group()])
+        fetch = mock.Mock(return_value=(self.full(author=self.group(node())), {}))
+        cache = new_cache(fetch, fetch_merged=fetch_merged)
+
+        def summary(snap):
+            # マージ済みの取得に失敗しても、警告もエラーも出さない
+            self.assertEqual((snap["problems"], snap["error"]), ([], None))
+            return [p["number"] for p in snap["prs"]], snap["merged_problem"]
+        self.assertEqual(summary(self.settle(cache)), ([1, 2], False))
+        for _ in range(6):   # 失敗したら、前回の結果を残す
+            self.assertEqual(summary(self.settle(cache, force=True)), ([1, 2], True))
+        with mock.patch.object(d.time, "time", return_value=time.time() + 2 * 86400):
+            self.assertEqual(summary(cache.snapshot()), ([1], True))   # 取得し直さなくても、7日で消える
+        self.assertEqual(summary(self.settle(cache, force=True)), ([1], True))
+        self.assertEqual(summary(self.settle(cache, force=True)), ([1], False))
+
+    def test_merged_fails_at_first(self):
+        fetch = mock.Mock(return_value=(self.full(author=self.group(node())), {}))
+        snap = self.settle(new_cache(fetch, fetch_merged=mock.Mock(side_effect=d.GhError("offline"))))
+        self.assertEqual((len(snap["prs"]), snap["problems"], snap["merged_problem"]), (1, [], True))
+
+    def test_slow_merged(self):
+        """マージ済みの取得が遅くても、一覧と submit待ちは、待たずに出す。"""
+        org = {"nameWithOwner": "example-org/r", "owner": {"__typename": "Organization", "login": "example-org"}}
+        hidden = node(number=2, url="https://github.com/example-org/r/pull/2", repository=org,
+                      author={"login": "alice"}, **pending())
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        fetch = mock.Mock(return_value=(self.full(author=self.group(node(repository=org))), {}))
+        cache = new_cache(fetch, lambda org, known: self.group(hidden), lambda: gate.wait(30) and self.group())
+        cache.snapshot()
+        self.until(lambda: cache.snapshot()["scanned"])
+        self.assertFalse(gate.is_set())
+        self.assertEqual({p["lane"] for p in cache.snapshot()["prs"]}, {"unassigned", "pending"})
+        gate.set()
+        self.settle(cache)
+
+    def test_account_switch_drops_merged(self):
+        merged = dict(self.group(node(mergedAt=days_ago(1))), viewer="you")
+        cache = new_cache(mock.Mock(return_value=(self.full(), {})), fetch_merged=lambda: merged)
+        self.assertEqual(self.settle(cache)["prs"], [])
 
     def test_reviewed_after_stale_request(self):
         asked = node(author={"login": "alice"}, reviewRequests=requests("me"))
@@ -900,7 +1024,7 @@ class Cache(unittest.TestCase):
 
     def test_no_fetch_by_time(self):
         fetch = mock.Mock(return_value=(self.full(), {}))
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         self.settle(cache)
         with mock.patch.object(d.time, "monotonic", return_value=time.monotonic() + 86400):
             for _ in range(3):
@@ -912,7 +1036,7 @@ class Cache(unittest.TestCase):
 
     def test_no_retry_until_forced(self):
         fetch = mock.Mock(side_effect=[({}, {"author": "auth"}), (self.full(), {})])
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         for _ in range(3):
             snap = self.settle(cache)
             self.assertEqual((snap["prs"], snap["error"]["kind"]), (None, "auth"))
@@ -928,7 +1052,7 @@ class Cache(unittest.TestCase):
             gate.wait(5)
             return self.full(), {}
         fetch = mock.Mock(side_effect=slow)
-        cache = d.PrCache(fetch)
+        cache = new_cache(fetch)
         for _ in range(3):
             self.assertTrue(cache.snapshot(force=True)["refreshing"])
         self.assertTrue(entered.wait(5))
@@ -947,7 +1071,7 @@ class Cache(unittest.TestCase):
                 gate.wait(5)
                 return broken if fetch.call_count == 1 else (self.full(), {})
             fetch = mock.Mock(side_effect=slow)
-            cache = d.PrCache(fetch)
+            cache = new_cache(fetch)
             cache.snapshot()
             self.assertTrue(entered.wait(5))
             cache.snapshot(force=True)

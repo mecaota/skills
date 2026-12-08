@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""自分が作成・レビュー・担当する open PR を一覧するローカルダッシュボード(標準ライブラリのみ、Python 3.9 以降)。
+"""自分が作成・レビュー・担当する、open と最近マージされた PR を一覧するローカルダッシュボード(標準ライブラリのみ、Python 3.9 以降)。
 
 GitHub は gh CLI のログインを使って読むだけで、書き込みはしない。
 """
@@ -28,6 +28,7 @@ URL = "http://127.0.0.1:%d/" % PORT
 SESSIONS_DIR = os.environ.get("PR_DASH_SESSIONS_DIR") or os.path.join(
     HOME, "Library", "Application Support", "Claude", "claude-code-sessions")
 STALE_DAYS = 30       # これより長く更新がない PR は、一覧の最後に回す
+MERGED_DAYS = 7       # マージされた PR を、一覧の一番下に残す日数
 POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
 BACK_MIN_SEC = 30     # 画面に戻ったときに、前回の取得からこれだけたっていれば取得する
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
@@ -102,6 +103,33 @@ query($q: String!, $endCursor: String) {
 }
 """
 NODES_QUERY = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { %s } } }" % PR_FIELDS
+
+# マージ済みの PR。1回で読めるように、SEARCHES のどれかに当てはまるものを OR で探す。
+# ISSUE_ADVANCED でないと、OR と括弧が効かず、エラーもなく0件になる。
+# CI、指摘、レビュー依頼などの、これからの作業にかかわるものは読まない
+MERGED_TERMS = "(author:@me OR review-requested:@me OR reviewed-by:@me OR assignee:@me)"
+MERGED_QUERY = """
+query($q: String!, $endCursor: String) {
+  viewer { login }
+  search(type: ISSUE_ADVANCED, first: 100, after: $endCursor, query: $q) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest {
+      number title url isDraft updatedAt mergedAt headRefName
+      repository { nameWithOwner }
+      headRepository { nameWithOwner }
+      author { login __typename }
+      assignees(first: 20) { nodes { login } }
+      labels(first: 100) { nodes { name } }
+      totalCommentsCount
+      reviewDecision
+      latestOpinionatedReviews(first: 50) { nodes { state author { login } } }
+      latestReviews(first: 50) { nodes { state author { login __typename } } }
+      viewerLatestReview { state }
+    } }
+  }
+}
+"""
 
 # CI の内訳。1つの PR の2ページ目から先も、このクエリで読む
 CHECKS_QUERY = """
@@ -231,9 +259,18 @@ def ci_status(node):
             "total": total, "failed": failed, "running": running}
 
 
+def _older(at, days):
+    then = datetime.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ")
+    return datetime.datetime.utcfromtimestamp(time.time()) - then > datetime.timedelta(days=days)
+
+
 def is_stale(updated_at):
-    updated = datetime.datetime.strptime(updated_at, "%Y-%m-%dT%H:%M:%SZ")
-    return datetime.datetime.utcnow() - updated > datetime.timedelta(days=STALE_DAYS)
+    return _older(updated_at, STALE_DAYS)
+
+
+def is_expired(pr):
+    """マージから日数がたち、一覧から消す PR か。"""
+    return bool(pr.get("merged_at")) and _older(pr["merged_at"], MERGED_DAYS)
 
 
 def has_pending(node):
@@ -295,17 +332,20 @@ def is_answered(node):
     return bool(asked) and asked <= pending
 
 
-# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(マージ待ち) / other(その他)
+# 区分ごとの、次に動く人: me(自分) / others(他の人) / done(マージ待ち) / other(その他) / merged(マージ済み)
 TURNS = {
     "pending": "me", "fix": "me", "review": "me", "assigned": "me", "unassigned": "me", "draft": "me",
     "waiting": "others", "replied": "others",
     "approved": "done", "reviewed": "done",
     "misc": "other", "stale": "other",
+    "merged": "merged",
 }
 
 
 def lane(pr):
     """一覧の区分(TURNS のキー)。"""
+    if pr.get("merged_at"):
+        return "merged"
     # 次の行動が決まっていて、ほかの誰も気づけない。下書きを書いても PR の更新日時は変わらないので、
     # しばらく更新がない PR でも埋もれさせない
     if pr["pending"]:
@@ -343,7 +383,7 @@ def needs_fix(pr):
 def tones(pr):
     """バッジごとの、次に動く人。値は TURNS と同じ。"""
     keys = ("review", "my_review", "ci", "conflict", "unresolved", "draft")
-    if pr["turn"] == "other":
+    if pr["turn"] in ("other", "merged"):
         return dict.fromkeys(keys, "other")
     mine = "author" in pr["relations"]
     # 作成者の対応が要ることは、自分の PR とアサインされた PR では自分の作業になる。
@@ -413,6 +453,22 @@ def normalize_pr(node, viewer, found):
         "ci": ci_status(node),
         "conflict": node.get("mergeable") == "CONFLICTING",
     }
+    return classify(pr)
+
+
+def normalize_merged(node, viewer):
+    """マージ済みの PR。どの条件で見つかったかは検索の結果からわからないので、PR の内容から決める。"""
+    _older(node["mergedAt"], 0)   # 読めない日時なら、一覧に入れる前に失敗させる
+    found = set()
+    if _login(node.get("author")) != viewer:
+        if (node.get("viewerLatestReview") or {}).get("state") not in (None, "PENDING") or any(
+                _login(r.get("author")) == viewer for r in _nodes(node.get("latestReviews"))):
+            found.add("reviewed")
+        elif viewer not in {_login(a) for a in _nodes(node.get("assignees"))}:
+            found.add("requested")   # 残る条件は、レビューの依頼だけ
+    pr = dict(normalize_pr(node, viewer, found), merged_at=node["mergedAt"], draft=False)
+    if "requested" in found:
+        pr["my_review"] = None   # マージされたので、もうレビューは要らない
     return classify(pr)
 
 
@@ -520,13 +576,13 @@ def gh_graphql(query, fields, pick, timeout=GH_TIMEOUT_SEC):
     return value, p.returncode != 0
 
 
-def run_gh_query(terms, cursor, query=QUERY):
+def run_gh_query(terms, cursor, query=QUERY, state="is:open"):
     def pick(data):
         search = data["search"]
         search["nodes"], search["pageInfo"]["hasNextPage"]
         return data["viewer"]["login"], search
 
-    fields = ["q=is:pr is:open sort:updated-desc " + terms]
+    fields = ["q=is:pr %s sort:updated-desc %s" % (state, terms)]
     if cursor:
         fields.append("endCursor=" + cursor)
     (viewer, search), had_errors = gh_graphql(query, fields, pick)
@@ -535,6 +591,11 @@ def run_gh_query(terms, cursor, query=QUERY):
 
 def run_gh_scan(terms, cursor):
     return run_gh_query(terms, cursor, SCAN_QUERY)
+
+
+def run_gh_merged(terms, cursor):
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - MERGED_DAYS * 86400))
+    return run_gh_query(terms, cursor, MERGED_QUERY, "is:merged merged:>=" + since)
 
 
 def run_gh_nodes(ids):
@@ -662,6 +723,10 @@ def fetch_pending(org, known, scan=run_gh_scan, details=run_gh_nodes, checks=run
     return group
 
 
+def fetch_merged(query=run_gh_merged):
+    return fetch_search(MERGED_TERMS, query)
+
+
 def merge_groups(groups):
     """検索の結果を、PR ごとに1件にまとめる。"""
     found, nodes = {}, {}
@@ -675,17 +740,28 @@ def merge_groups(groups):
         if "reviewed" in found[url] and not (node.get("reviewRequests") or {}).get("totalCount"):
             found[url].discard("requested")
     prs = [normalize_pr(node, viewer, found[url]) for url, (node, viewer) in nodes.items()]
-    prs.sort(key=lambda pr: pr["updated_at"], reverse=True)
-    prs.sort(key=lambda pr: pr["bot"])   # 人の PR が、bot の大量の PR に埋もれないようにする
-    return prs
+    return newest_first(prs, "updated_at")
+
+
+def newest_first(prs, key):
+    prs = sorted(prs, key=lambda pr: pr[key], reverse=True)
+    return sorted(prs, key=lambda pr: pr["bot"])   # 人の PR が、bot の大量の PR に埋もれないようにする
+
+
+def add_merged(prs, group):
+    """open の一覧 prs のあとに、マージ済みの PR を並べる。"""
+    merged = {n["url"]: normalize_merged(n, group["viewer"]) for n in group["nodes"]}
+    # マージは取り消せないので、open の検索の結果が古くても、マージ済みのほうが正しい
+    return [pr for pr in prs if pr["url"] not in merged] + newest_first(merged.values(), "merged_at")
 
 
 class PrCache:
     """GitHub の結果を持ち、必要なときに裏で1本だけ読み直す。時間が経っただけでは読み直さない。"""
 
-    def __init__(self, fetch=fetch_all, fetch_pending=fetch_pending):
+    def __init__(self, fetch=fetch_all, fetch_pending=fetch_pending, fetch_merged=fetch_merged):
         self._fetch = fetch
         self._fetch_pending = fetch_pending
+        self._fetch_merged = fetch_merged
         self._lock = threading.Lock()
         self._poked = threading.Condition(self._lock)
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
@@ -697,6 +773,8 @@ class PrCache:
         self._groups = {}
         self._pending = {}    # Organization -> fetch_pending の結果
         self._pending_problems = []
+        self._merged = None   # fetch_merged の結果
+        self._merged_problem = False   # マージ済みの PR に、欠けや失敗があるか
         self._scanning = self._scanned = False   # 探しているか / 一度でも探し終えたか
         self._scan_next = None   # 次に探すときに、読み直さなくてよい PR の URL
         self._prs = None
@@ -720,10 +798,10 @@ class PrCache:
             elif wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
-            prs = None if self._prs is None else [classify(pr) for pr in self._prs]
+            prs = None if self._prs is None else [classify(pr) for pr in self._prs if not is_expired(pr)]
             return {"prs": prs, "problems": self._problems + self._pending_problems,
                     "fetched_at": self._fetched_at, "error": self._error,
-                    "refreshing": self._running,
+                    "refreshing": self._running, "merged_problem": self._merged_problem,
                     "scanning": self._scanning, "scanned": self._scanned}
 
     def poke(self):
@@ -802,10 +880,14 @@ class PrCache:
         viewers = {g["viewer"] for g in groups.values()}
         pending = {o: g for o, g in pending.items() if o in orgs and g["viewer"] in viewers}
         prs = merge_all(groups, pending)
+        if self._merged and self._merged["viewer"] not in viewers:   # gh のアカウントを切り替えた
+            self._merged = None
+        if self._merged:
+            prs = add_merged(prs, self._merged)
         self._groups, self._pending, self._prs = groups, pending, prs
 
     def _serve_scans(self):
-        """取得のたびに1回、検索では見つからない Pending のレビューを探す。
+        """取得のたびに1回、検索では見つからない Pending のレビューと、マージ済みの PR を探す。
 
         遅くても一覧の更新を妨げないよう、取得とは別に行う。探している間に次の取得が
         終わったら、探し終えてから、まとめてもう1回探す。
@@ -833,13 +915,33 @@ class PrCache:
             except Exception:
                 return org, None, "other"
 
-        with ThreadPoolExecutor(len(SEARCHES)) as pool:
+        with ThreadPoolExecutor(len(SEARCHES) + 1) as pool:
+            pool.submit(self._read_merged)
             results = list(pool.map(one, orgs))
-        with self._lock:
-            self._show(self._groups, dict(self._pending, **{o: g for o, g, _ in results if g}))
-            self._pending_problems = [
-                problem("submit待ちのPR(%s)" % org, self._pending.get(org), kind)
-                for org, group, kind in results if kind or group["partial"]]
+            with self._lock:   # マージ済みの PR を待たずに、submit待ちを出す
+                self._show(self._groups, dict(self._pending, **{o: g for o, g, _ in results if g}))
+                self._pending_problems = [
+                    problem("submit待ちのPR(%s)" % org, self._pending.get(org), kind)
+                    for org, group, kind in results if kind or group["partial"]]
+                self._scanned = True
+
+
+    def _read_merged(self):
+        """マージ済みの PR を読む。失敗しても、警告は出さず、前回の結果を残す。"""
+        before = self._merged
+        try:
+            group = self._fetch_merged()
+            with self._lock:
+                self._merged = group
+                try:
+                    self._show(self._groups, self._pending)
+                except Exception:   # 想定外の応答で、ふつうの一覧まで作れなくしない
+                    self._merged = before
+                    raise
+                self._merged_problem = group["partial"]
+        except Exception:
+            with self._lock:
+                self._merged_problem = True
 
 
 def merge_all(groups, pending):
