@@ -230,7 +230,8 @@ class Poke(unittest.TestCase):
         self.running = self.most = self.count = 0
         self.gate = threading.Event()
         self.gate.set()
-        self.cache = d.PrCache(self.fetch)
+        self.cache = d.PrCache(self.fetch, fetch_merged=lambda: {
+            "viewer": "me", "nodes": [], "partial": False, "at": 0})
 
     def fetch(self):
         self.running += 1

@@ -5,16 +5,16 @@ import { Banner, BranchName, Button, CounterLabel, Heading, Label, Link, Spinner
 import { Blankslate, Table } from "@primer/react/experimental";
 import {
   AlertIcon, ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CommentDiscussionIcon, CommentIcon, DashIcon, DotFillIcon,
-  FoldIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, PersonAddIcon, SearchIcon, UnfoldIcon,
+  FoldIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, PersonAddIcon, SearchIcon, UnfoldIcon,
 } from "@primer/octicons-react";
 import { CI, FILTERS, LANE_LIMIT, MY_REVIEW, RELATIONS, RELATION_FILTERS, REVIEW, TURNS, ago, awaitsMe, ciDetail, isMine } from "./model.js";
 import { openSession, toggleLane, toggleTurn } from "./store.js";
 
 // ------------------------------------------------------------ バッジ
 
-// 次に動く人(pr.tones)ごとの Label の種類。done は「マージ待ち」のことで、Label の done(紫)ではない。
+// 次に動く人(pr.tones)ごとの Label の種類。done は「マージ待ち」のことで、Label の done(紫)ではない。紫は merged(マージ済み)だけに使う。
 // 成功や承認済み(done)は、まとまりの黄ではなく、GitHub と同じ緑にする
-const TONES = { me: "danger", done: "success", others: "success", other: "secondary" };
+const TONES = { me: "danger", done: "success", others: "success", other: "secondary", merged: "done" };
 
 function Badge({ text, icon: Icon, tone }) {
   return <Label size="large" variant={TONES[tone]} className={`badge ${tone}`}><Icon />{text}</Label>;
@@ -46,6 +46,19 @@ function ReviewCell({ pr }) {
       {!same && <Badge text={overall[0]} icon={overall[1]} tone={pr.tones.review} />}
       {notes.length > 0 && <Text className="detail">{notes.join("・")}</Text>}
       {pr.conflict && <Badge text="コンフリクト" icon={AlertIcon} tone={pr.tones.conflict} />}
+    </div>
+  );
+}
+
+// 最後の意見だけを出す。「レビュー待ち」などの、もう待っていないものは出さない
+function MergedCell({ pr }) {
+  const mine = pr.my_review;
+  return (
+    <div className="cell">
+      <Badge text="マージ済み" icon={GitMergeIcon} tone="merged" />
+      {mine && <Badge text={MY_REVIEW[mine.state][0]} icon={MY_REVIEW[mine.state][1]} tone={pr.tones.my_review} />}
+      {["approved", "changes_requested"].includes(pr.review)
+        && <Badge text={REVIEW[pr.review][0]} icon={REVIEW[pr.review][1]} tone={pr.tones.review} />}
     </div>
   );
 }
@@ -86,7 +99,8 @@ function Session({ session, focusKey }) {
 }
 
 function Pr({ pr }) {
-  const Icon = pr.draft ? GitPullRequestDraftIcon : GitPullRequestIcon;
+  const Icon = pr.merged_at ? GitMergeIcon : pr.draft ? GitPullRequestDraftIcon : GitPullRequestIcon;
+  const when = pr.merged_at ? `${ago(Date.parse(pr.merged_at))}にマージ` : `${ago(Date.parse(pr.updated_at))}に更新`;
   return (
     <div className="pr">
       <Icon />
@@ -95,7 +109,7 @@ function Pr({ pr }) {
       <p className="meta">
         {pr.draft && <Badge text="下書き" icon={GitPullRequestDraftIcon} tone={pr.tones.draft} />}
         <span>{`${pr.repo}#${pr.number}`}</span>
-        <span>{`${ago(Date.parse(pr.updated_at))}に更新`.replace("今に", "今")}</span>
+        <span>{when.replace("今に", "今")}</span>
         <BranchName as="span" className="branch">{pr.branch}</BranchName>
       </p>
       <p className="relations">
@@ -111,8 +125,8 @@ const Row = memo(function Row({ pr, minute }) {
   return (
     <Table.Row className="row">
       <Table.Cell scope="row" className="main"><Pr pr={pr} /></Table.Cell>
-      <Table.Cell><ReviewCell pr={pr} /></Table.Cell>
-      <Table.Cell><CiCell pr={pr} /></Table.Cell>
+      <Table.Cell>{pr.merged_at ? <MergedCell pr={pr} /> : <ReviewCell pr={pr} />}</Table.Cell>
+      <Table.Cell>{!pr.merged_at && <CiCell pr={pr} />}</Table.Cell>
       <Table.Cell><CommentCell pr={pr} /></Table.Cell>
       <Table.Cell>
         <div className="cell">
@@ -275,6 +289,12 @@ export class Board extends Component {
   }
 
   render() {
-    return <main ref={this.root}><Content {...this.props} /></main>;
+    const { data } = this.props.state;
+    return (
+      <main ref={this.root}>
+        <Content {...this.props} />
+        {data && data.prs && data.merged_problem && <Text as="p" size="small" className="merged-problem muted">マージ済みのPRに、取得できなかったものがあります。</Text>}
+      </main>
+    );
   }
 }
