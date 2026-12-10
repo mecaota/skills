@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Claude Code 向けに、使い勝手の良くなったスキルを集めたマーケットプレイスです。",
-    "version": "0.15.0"
+    "version": "0.16.0"
   },
   "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
   "plugins": [
@@ -39,8 +39,8 @@
     {
       "name": "orchestrator",
       "source": "./plugins/orchestrator",
-      "description": "メインセッションを自分では作業しない指揮塔にして、サブセッションとサブエージェントに下請けに出すスキルです。どこまで任せるかをオプションで指定できます。",
-      "version": "0.3.0",
+      "description": "メインセッションを自分では作業しない指揮塔にして、サブセッションとサブエージェントに下請けに出すスキルです。どこまで任せるかをオプションで指定できます。自動起動(既定はオフ)にも対応します。",
+      "version": "0.4.0",
       "category": "productivity",
       "keywords": [
         "delegate",
