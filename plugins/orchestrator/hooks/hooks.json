@@ -1,0 +1,16 @@
+{
+  "description": "自動起動(/orchestrator:autostart で切り替え、既定はオフ)が有効なとき、まだ orchestrator スキルを起動していないメインセッションに、ユーザー入力のたびに起動を促す。サブセッションとサブエージェントには差し込まない。",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/env python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/autostart.py\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
