@@ -1158,12 +1158,12 @@ class Http(unittest.TestCase):
                 mock.patch.object(d, "load_sessions", return_value=[bad]):
             self.assertEqual(self.req("GET", "/api/prs", {"X-PR-Dashboard": "1"})[0], 200)
 
-    def test_archived_session_is_not_opened(self):
+    def test_archived_session_is_opened_with_app_link(self):
         with mock.patch.object(d, "load_sessions", return_value=[session(isArchived=True)]), \
-                mock.patch.object(d, "open_session") as opened:
+                mock.patch.object(d, "open_session", return_value=True) as opened:
             self.assertEqual(self.req("POST", "/api/sessions/local_a-1/open",
-                                      {"X-PR-Dashboard": "1"})[0], 403)
-            opened.assert_not_called()
+                                      {"X-PR-Dashboard": "1"})[0], 200)
+            opened.assert_called_once_with("local_a-1", True)
 
     def test_quit_needs_header(self):
         self.assertEqual(self.req("POST", "/api/quit")[0], 403)
@@ -1179,14 +1179,17 @@ class Http(unittest.TestCase):
             self.assertEqual(self.req("GET", "/api/sessions/local_a-1/open", head)[0], 404)
             opened.assert_not_called()
             self.assertEqual(self.req("POST", "/api/sessions/local_a-1/open", head)[0], 200)
-            opened.assert_called_once_with("local_a-1")
+            opened.assert_called_once_with("local_a-1", False)
 
     def test_open_command(self):
         with mock.patch.object(d.subprocess, "run") as run:
             run.return_value.returncode = 0
             d.open_session("local_a-1")
-        self.assertEqual(run.call_args[0][0],
-                         ["/usr/bin/open", "claude://code/continue?session=local_a-1"])
+            self.assertEqual(run.call_args[0][0],
+                             ["/usr/bin/open", "claude://code/continue?session=local_a-1"])
+            d.open_session("local_a-1", True)
+            self.assertEqual(run.call_args[0][0],
+                             ["/usr/bin/open", "claude://claude.ai/epitaxy/local_a-1"])
 
 
 if __name__ == "__main__":
