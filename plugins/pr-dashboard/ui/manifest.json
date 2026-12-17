@@ -10,12 +10,12 @@
     "ui/src/board.jsx": "38c562c5eb961407996edcedf5b9bc4c2a5507eea773cec8e6e40b3b855b2bbd",
     "ui/src/model.js": "5d77a363f3cf80711836532b2c5606f756866fb90900088e3fdb2dae4aec355b",
     "ui/src/store.js": "ebf2e78487ff3305a0ae534f5f79184b22a8b40917bcda95e53ca77a0aae39ac",
-    "ui/src/style.css": "db48097d3a09f0ecddf4472a78ad748385811bc3442db6b2c7c92c764908ba1e",
+    "ui/src/style.css": "ed59399df1d577324a39480998672cc796b059e2b946f011e74efdcfc2722cbc",
     "ui/src/view.js": "66a228ac8b0a7d6fb04f82c823799ceddbcd153d7185ef2cb4126962ac48e799"
   },
   "outputs": {
     "static/app.js": "b726a16b6a6897a1d5661ab1b6069136a5b9964b88a1f916cdbac28fb6ba5e33",
-    "static/style.css": "2520e7c6819af30775bf73738ce841d694bfa90fe066b821591a50659b5b19e4",
+    "static/style.css": "60482aab02d9008db59e4d9acc780e177b7c9239f91f387d2b72aa2e891bee8f",
     "THIRD_PARTY_NOTICES.md": "c2e8773fb9b26e491836324f105c8d80e4852451f3893570125ab41acdce40d0"
   }
 }

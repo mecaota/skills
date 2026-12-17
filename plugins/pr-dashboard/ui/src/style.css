@@ -84,7 +84,6 @@ button.session { min-width: 0; }
 button.session [data-component="buttonContent"] { flex: 0 1 auto; min-width: 0; }
 button.session [data-component="text"] { overflow: hidden; text-overflow: ellipsis; }
 .session.archived { color: var(--fgColor-muted); }
-.session-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 767.98px) {
   :root { --page-padding: var(--base-size-16); }
