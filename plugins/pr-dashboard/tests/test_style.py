@@ -19,6 +19,16 @@ class Style(unittest.TestCase):
             ("me", "自分の作業"), ("done", "マージ待ち"),
             ("others", "他の人の作業待ち"), ("other", "その他"), ("merged", "マージ済み")])
 
+    def test_lanes_match_server(self):
+        """画面の区分(model.js)は、サーバーが決める区分(pr_dashboard.TURNS)と、同じ組み合わせにする。"""
+        import pr_dashboard
+        block = re.search(r"^export const TURNS = \[\n(.*?)^\];", read("model.js"), re.M | re.S).group(1)
+        lanes = {}
+        for turn in re.split(r'^  \["', block, flags=re.M)[1:]:
+            for lane in re.findall(r'^    \["(\w+)"', turn, re.M):
+                lanes[lane] = turn.split('"')[0]
+        self.assertEqual(lanes, pr_dashboard.TURNS)
+
     def test_colors(self):
         css = read("style.css")
         for turn, color in (("me", "danger"), ("done", "attention"), ("others", "success"), ("other", "neutral"),
