@@ -85,16 +85,13 @@ function CommentCell({ pr }) {
 }
 
 function Session({ session, focusKey }) {
-  if (session.archived) {
-    return (
-      <span className="session archived" title={`${session.title}(アプリでアーカイブを解除すると開けます)`}>
-        <ArchiveIcon /><span className="session-title">{session.title}</span><SmallLabel>アーカイブ済み</SmallLabel>
-      </span>
-    );
-  }
+  const { archived, id, title } = session;
   return (
-    <Button size="small" leadingVisual={LinkExternalIcon} className="session" title={`Claudeで開く: ${session.title}`}
-      data-key={focusKey} onClick={() => openSession(session.id)}>{session.title}</Button>
+    <Button size="small" leadingVisual={archived ? ArchiveIcon : LinkExternalIcon}
+      className={archived ? "session archived" : "session"} title={`Claudeで開く: ${title}${archived ? "(アーカイブ済み)" : ""}`}
+      data-key={focusKey} onClick={() => openSession(id)}>
+      {title}{archived && <SmallLabel>アーカイブ済み</SmallLabel>}
+    </Button>
   );
 }
 
