@@ -1125,10 +1125,10 @@ CACHE = PrCache()
 ALERTS = notifications.Alerts()
 
 
-def open_session(session_id):
-    return subprocess.run(
-        ["/usr/bin/open", "claude://code/continue?session=" + session_id],
-        check=False, capture_output=True).returncode == 0
+def open_session(session_id, archived=False):
+    # claude://code/continue はアーカイブ済みに対応していないので、アーカイブ済みはアプリの別のリンクで開く
+    url = ("claude://claude.ai/epitaxy/" if archived else "claude://code/continue?session=") + session_id
+    return subprocess.run(["/usr/bin/open", url], check=False, capture_output=True).returncode == 0
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1202,11 +1202,11 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/sessions/(%s)/open" % SESSION_ID_RE.pattern, self.path)
         if not m:
             return self._send(404, "not found")
-        # アプリが管理しているセッションだけを開く。
-        # アーカイブ済みは、アプリの claude://code/continue が対応していない
-        if m.group(1) not in {s["id"] for s in load_sessions() if not s["archived"]}:
+        # アプリが管理しているセッションだけを開く
+        known = {s["id"]: s["archived"] for s in load_sessions()}
+        if m.group(1) not in known:
             return self._send(403, "unknown session")
-        if not open_session(m.group(1)):
+        if not open_session(m.group(1), known[m.group(1)]):
             return self._send(502, "open failed")
         return self._send(200, "ok")
 
