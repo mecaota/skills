@@ -1,0 +1,19 @@
+{
+  "name": "pr-dashboard-ui",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "devDependencies": {
+    "@primer/octicons-react": "19.43.0",
+    "@primer/primitives": "11.10.0",
+    "@primer/react": "38.48.0",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1"
+  }
+}
