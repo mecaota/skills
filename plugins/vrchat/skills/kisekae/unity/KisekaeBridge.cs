@@ -84,7 +84,9 @@ namespace Mecaota.Kisekae
             try { req = JsonUtility.FromJson<KisekaeRequest>(File.ReadAllText(file)); }
             catch (Exception e) { TryDelete(file); Write(new KisekaeResponse { id = Path.GetFileNameWithoutExtension(file), ok = false, error = "bad json: " + e.Message }); return; }
             TryDelete(file);
-            if (string.IsNullOrEmpty(req.id)) req.id = Path.GetFileNameWithoutExtension(file);
+            // id は応答のファイル名になるので、パスになる文字を許さない
+            if (string.IsNullOrEmpty(req.id) || !req.id.All(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'))
+                req.id = Path.GetFileNameWithoutExtension(file);
             var res = new KisekaeResponse { id = req.id, ok = true };
             try
             {
@@ -123,7 +125,8 @@ namespace Mecaota.Kisekae
             var p = r.paths[0];
             if (!File.Exists(p)) throw new Exception("not found: " + p);
             SessionState.SetString(PendingImportKey, r.id);
-            AssetDatabase.ImportPackage(p, false);
+            try { AssetDatabase.ImportPackage(p, false); }
+            catch { SessionState.EraseString(PendingImportKey); throw; } // 残ると、以後の要求を受けなくなる
             return null;
         }
 
@@ -202,7 +205,7 @@ namespace Mecaota.Kisekae
             if (!string.IsNullOrEmpty(r.name)) go.name = r.name;
             go.transform.localPosition = Vector3.zero;
             go.transform.localRotation = Quaternion.identity;
-            if (r.scale > 0f && !Mathf.Approximately(r.scale, 1f)) go.transform.localScale = Vector3.one * r.scale;
+            if (r.scale > 0f && !Mathf.Approximately(r.scale, 1f)) go.transform.localScale *= r.scale; // prefab のルートの倍率を残す
             var lines = new List<string> { "placed: " + PathOf(go.transform) + " scale=" + go.transform.localScale.x.ToString("0.####") };
             if (r.setupOutfit)
             {

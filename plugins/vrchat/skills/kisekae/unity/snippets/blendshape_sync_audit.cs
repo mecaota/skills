@@ -34,7 +34,7 @@ var sb = new StringBuilder();
 var scene = EditorSceneManager.GetActiveScene();
 System.Func<Transform, bool> hasMA = t => t.GetComponentsInChildren<Component>(true).Any(c => c != null && c.GetType().Name == "ModularAvatarMergeArmature");
 System.Func<Transform, Transform, string> relPath = null;
-relPath = (root, t) => t.parent == root ? t.name : relPath(root, t.parent) + "/" + t.name;
+relPath = (root, t) => t == root ? "" : t.parent == root ? t.name : relPath(root, t.parent) + "/" + t.name;
 int added = 0, missingTotal = 0, fixedRefs = 0, fixableRefs = 0, brokenRefs = 0;
 foreach (var tg in TARGETS)
 {

@@ -44,7 +44,13 @@ def main():
             print(json.dumps(res, ensure_ascii=False, indent=1))
             sys.exit(0 if res.get("ok") else 1)
         time.sleep(0.25)
-    print(json.dumps({"ok": False, "id": rid, "error": "timeout (request may still be queued; is the Unity window focused / not busy?)"}))
+    # 残すと Unity が後から実行し、送り直しと二重になるので取り消す
+    try:
+        os.remove(os.path.join(req_dir, rid + ".json"))
+        error = "timeout (request cancelled; is the Unity window focused / not busy?)"
+    except FileNotFoundError:
+        error = "timeout (Unity already took the request and may still finish it; check the scene before retrying)"
+    print(json.dumps({"ok": False, "id": rid, "error": error}))
     sys.exit(2)
 
 

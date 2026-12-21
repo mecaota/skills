@@ -71,7 +71,7 @@ foreach (var o in OUTFITS)
             go.name = v.name;
             go.transform.localPosition = Vector3.zero;
             go.transform.localRotation = Quaternion.identity;
-            if (!Mathf.Approximately(o.scale, 1f)) go.transform.localScale = Vector3.one * o.scale;
+            if (!Mathf.Approximately(o.scale, 1f)) go.transform.localScale *= o.scale; // prefab のルートの倍率を残す
         }
         go.SetActive(true);
         string st = "already MA";
