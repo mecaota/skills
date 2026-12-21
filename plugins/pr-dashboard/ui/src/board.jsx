@@ -89,8 +89,9 @@ function Session({ session, focusKey }) {
   return (
     <Button size="small" leadingVisual={archived ? ArchiveIcon : LinkExternalIcon}
       className={archived ? "session archived" : "session"} title={`Claudeで開く: ${title}${archived ? "(アーカイブ済み)" : ""}`}
+      trailingVisual={archived ? <SmallLabel>アーカイブ済み</SmallLabel> : undefined}
       data-key={focusKey} onClick={() => openSession(id)}>
-      {title}{archived && <SmallLabel>アーカイブ済み</SmallLabel>}
+      {title}
     </Button>
   );
 }
