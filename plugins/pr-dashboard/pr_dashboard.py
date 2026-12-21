@@ -338,14 +338,18 @@ TURNS = {
     "waiting": "others", "replied": "others",
     "approved": "done", "reviewed": "done",
     "misc": "other", "stale": "other",
-    "merged": "merged",
+    "merged_author": "merged", "merged_reviewer": "merged", "merged_assignee": "merged",
 }
 
 
 def lane(pr):
     """一覧の区分(TURNS のキー)。"""
     if pr.get("merged_at"):
-        return "merged"
+        # 複数の関係に当てはまるときは、作成、レビュー、アサインの順に決める(open の PR の区分と同じ順)
+        for relation in ("author", "reviewer", "assignee"):
+            if relation in pr["relations"]:
+                return "merged_" + relation
+        return "merged_author"   # 関係がなければ、自分の検索で見つかった PR ではない。通常は起きない
     # 次の行動が決まっていて、ほかの誰も気づけない。下書きを書いても PR の更新日時は変わらないので、
     # しばらく更新がない PR でも埋もれさせない
     if pr["pending"]:

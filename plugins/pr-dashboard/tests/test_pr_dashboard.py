@@ -516,11 +516,11 @@ class Merged(unittest.TestCase):
         for login in ("me", "alice"):
             pr = d.normalize_merged(self.merged(
                 login, isDraft=True, updatedAt=days_ago(40), reviewDecision="CHANGES_REQUESTED"), "me")
-            self.assertEqual((pr["lane"], pr["turn"]), ("merged", "merged"))
+            self.assertEqual((pr["lane"], pr["turn"]), ("merged_author" if login == "me" else "merged_reviewer", "merged"))
             self.assertEqual((pr["pending"], pr["requested"], pr["draft"], pr["conflict"], pr["unresolved"], pr["my_review"]),
                              (False, False, False, False, 0, None))
             self.assertEqual(set(pr["tones"].values()), {"other"})
-        self.assertEqual(d.lane(dict(pr, pending=True)), "merged")
+        self.assertEqual(d.lane(dict(pr, pending=True)), "merged_reviewer")
 
     def test_relations(self):
         assigned = {"assignees": {"nodes": [{"login": "me"}]}}
@@ -532,6 +532,18 @@ class Merged(unittest.TestCase):
                 (self.merged(viewerLatestReview={"state": "PENDING"}), ["reviewer"]),
                 (self.merged(), ["reviewer"])):   # レビューを依頼されたまま、マージされた
             self.assertEqual(d.normalize_merged(raw, "me")["relations"], want)
+
+    def test_lanes(self):
+        """複数の関係があるときは、作成、レビュー、アサインの順。"""
+        assigned = {"assignees": {"nodes": [{"login": "me"}]}}
+        for raw, want in (
+                (self.merged("me"), "merged_author"),
+                (self.merged("me", viewerLatestReview={"state": "COMMENTED"}, **assigned), "merged_author"),
+                (self.merged(viewerLatestReview={"state": "APPROVED"}, **assigned), "merged_reviewer"),
+                (self.merged(), "merged_reviewer"),
+                (self.merged(**assigned), "merged_assignee")):
+            pr = d.normalize_merged(raw, "me")
+            self.assertEqual((pr["lane"], pr["turn"]), (want, "merged"))
 
     def test_my_review(self):
         pr = d.normalize_merged(self.merged(viewerLatestReview={"state": "APPROVED"}), "me")

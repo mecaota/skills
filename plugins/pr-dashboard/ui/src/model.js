@@ -26,7 +26,9 @@ export const TURNS = [
     ["stale", "しばらく更新なし", "30日以上更新がないPR"],
   ]],
   ["merged", "マージ済み", [
-    ["merged", "最近マージされたPR", "マージから7日以内のPR"],
+    ["merged_author", "自分が作成したPR", "マージから7日以内の、自分のPR"],
+    ["merged_reviewer", "自分がレビューしたPR", "マージから7日以内の、自分がレビュー担当だった他の人のPR"],
+    ["merged_assignee", "アサインされたPR", "マージから7日以内の、自分がアサインされていた他の人のPR"],
   ]],
 ];
 export const LANE_LIMIT = 8;   // 1つの区分で、はじめに表示する件数

@@ -8,13 +8,13 @@
     "ui/package.json": "41ec51b30b1590e50138fb960e4f2a3ff8be96a27da5a911f2faf5e3f2d6cb53",
     "ui/src/app.jsx": "0896298539f2a7d673392770884820fc997c774ba8c6247f89b83c0107f654ea",
     "ui/src/board.jsx": "38c562c5eb961407996edcedf5b9bc4c2a5507eea773cec8e6e40b3b855b2bbd",
-    "ui/src/model.js": "5d77a363f3cf80711836532b2c5606f756866fb90900088e3fdb2dae4aec355b",
+    "ui/src/model.js": "abf3299bb946d57b7510bc762c797a55c93a10ef4c3b978d21bbffb09067abe9",
     "ui/src/store.js": "ebf2e78487ff3305a0ae534f5f79184b22a8b40917bcda95e53ca77a0aae39ac",
     "ui/src/style.css": "ed59399df1d577324a39480998672cc796b059e2b946f011e74efdcfc2722cbc",
     "ui/src/view.js": "66a228ac8b0a7d6fb04f82c823799ceddbcd153d7185ef2cb4126962ac48e799"
   },
   "outputs": {
-    "static/app.js": "b726a16b6a6897a1d5661ab1b6069136a5b9964b88a1f916cdbac28fb6ba5e33",
+    "static/app.js": "e956e27f0f547fdffeb302138b5c04c9b7de43f0fb4ce7b0027c87c64b6ce433",
     "static/style.css": "60482aab02d9008db59e4d9acc780e177b7c9239f91f387d2b72aa2e891bee8f",
     "THIRD_PARTY_NOTICES.md": "c2e8773fb9b26e491836324f105c8d80e4852451f3893570125ab41acdce40d0"
   }
