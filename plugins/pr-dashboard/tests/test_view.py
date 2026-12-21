@@ -15,7 +15,7 @@ NODE = shutil.which("node")
 class View(unittest.TestCase):
     def js(self, expression, storage="throw new Error('使えない')"):
         """view.js を読み込んで式を評価する。storage は localStorage を返す関数の中身。"""
-        names = "freshAlerts, loadSetting, notifyProblem, ownerChoices, saveSetting, splitScope"
+        names = "freshAlerts, laneFilters, loadSetting, notifyProblem, ownerChoices, saveSetting, splitScope"
         script = ("import {%s} from %s;\n"
                   "Object.defineProperty(globalThis, 'localStorage', {get() {%s}});\n"
                   "console.log(JSON.stringify(%s));"
@@ -71,6 +71,15 @@ class View(unittest.TestCase):
         self.assertEqual(self.js("ownerChoices(%s, '', false)" % prs)[2], ["example-org", 2])
         self.assertEqual(self.js("splitScope(%s, 'gone', true).shown" % prs), [])
         self.assertIn(["gone", 0], self.js("ownerChoices(%s, 'gone', true)" % prs))
+
+    def test_lane_filters(self):
+        turns = ("[['done', 'マージ待ち', [['approved', 'マージできそう', '説明'], ['reviewed', '自分が承認済み', '']]],"
+                 " ['other', 'その他', [['stale', 'しばらく更新なし', '']]],"
+                 " ['merged', 'マージ済み', [['merged_author', '自分が作成したPR', '']]]]")
+        self.assertEqual(self.js("laneFilters(%s).map((f) => f.slice(0, 2))" % turns), [
+            ["lane:approved", "マージできそう"], ["lane:reviewed", "自分が承認済み"], ["lane:stale", "しばらく更新なし"]])
+        prs = "[{n: 1, lane: 'approved'}, {n: 2, lane: 'fix', review: 'approved'}, {n: 3, lane: 'merged_author'}]"
+        self.assertEqual(self.js("%s.filter(laneFilters(%s)[0][2])" % (prs, turns)), [{"n": 1, "lane": "approved"}])
 
     def test_fresh_alerts(self):
         alerts = "[{id: 100000}, {id: 150000}, {id: 200000}]"

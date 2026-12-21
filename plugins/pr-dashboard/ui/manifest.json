@@ -6,16 +6,16 @@
     "ui/licenses/focus-visible.txt": "2c4e8f50320b12c091ca21da98f3cb8d70e28e35c98c2ce3546ba985a73d5e91",
     "ui/package-lock.json": "af2252fb638d91551fde1083990b821f84f67c41b38781479a22949627d13eec",
     "ui/package.json": "41ec51b30b1590e50138fb960e4f2a3ff8be96a27da5a911f2faf5e3f2d6cb53",
-    "ui/src/app.jsx": "0896298539f2a7d673392770884820fc997c774ba8c6247f89b83c0107f654ea",
-    "ui/src/board.jsx": "8ccff92e64fc2afee17f29e2a7a219b824b72ebea95e99e8e547fb70c8bfb584",
-    "ui/src/model.js": "abf3299bb946d57b7510bc762c797a55c93a10ef4c3b978d21bbffb09067abe9",
+    "ui/src/app.jsx": "a35aec7c82ee7d14819927ba66d58e3c42772df001941dd3d16f65b1fded7846",
+    "ui/src/board.jsx": "039b4df6017c95226aff196ebc8b53044acd0b57e92a1ab7af07d8cc8f34f1d0",
+    "ui/src/model.js": "ea95c143ffa0070bf3d30c420c6422611e4010a1582b19050dd40c56f69199b0",
     "ui/src/store.js": "ebf2e78487ff3305a0ae534f5f79184b22a8b40917bcda95e53ca77a0aae39ac",
-    "ui/src/style.css": "ed59399df1d577324a39480998672cc796b059e2b946f011e74efdcfc2722cbc",
-    "ui/src/view.js": "66a228ac8b0a7d6fb04f82c823799ceddbcd153d7185ef2cb4126962ac48e799"
+    "ui/src/style.css": "2108aec94f457e9c94b52712b02100af361c8bf8e42a6a304eb6a94eab4c6d25",
+    "ui/src/view.js": "e647588cb9c9ddfb88caf94fba2560487822bb078794fc498e802e53e1c9c05f"
   },
   "outputs": {
-    "static/app.js": "91db0b08993d972269e80fb961982f89536b4162304227bc3a5efc8804c08aaf",
-    "static/style.css": "60482aab02d9008db59e4d9acc780e177b7c9239f91f387d2b72aa2e891bee8f",
+    "static/app.js": "aa7915ea8502c98d8f23f01d926ceb20acce313964e1f6e219439aa6bbcb2bec",
+    "static/style.css": "1196e33aace5279c02a0249dbedbdc9dd95c8093d27ce865bc42255f3ecadc88",
     "THIRD_PARTY_NOTICES.md": "c2e8773fb9b26e491836324f105c8d80e4852451f3893570125ab41acdce40d0"
   }
 }
