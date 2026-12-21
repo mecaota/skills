@@ -115,9 +115,14 @@ function Relations({ state, prs, more }) {
 }
 
 // 狭い画面では横にスクロールする。一部だけ見えているボタンにキーボードで移っても、ブラウザは全体を見せない。
-// マウスで押したときは、押している間にボタンが動かないよう、何もしない
-function showFocused({ target }) {
-  if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+// マウスで押したときは、押している間にボタンが動かないよう、何もしない。
+// 別のウィンドウから戻ったときにも呼ばれるので、読んでいる位置を失わないよう、縦には動かさない(scrollIntoView は縦にも動く)
+function showFocused({ target, currentTarget: row }) {
+  if (!target.matches(":focus-visible")) return;
+  const button = target.getBoundingClientRect();
+  const visible = row.getBoundingClientRect();
+  if (button.left < visible.left) row.scrollLeft -= visible.left - button.left;
+  else if (button.right > visible.right) row.scrollLeft += button.right - visible.right;
 }
 
 function Filters({ state, prs, more }) {
