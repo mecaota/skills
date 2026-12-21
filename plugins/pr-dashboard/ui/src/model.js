@@ -2,6 +2,7 @@
 import {
   CheckIcon, CircleSlashIcon, CommentIcon, DashIcon, DotFillIcon, EyeIcon, FileDiffIcon, QuestionIcon, XIcon,
 } from "@primer/octicons-react";
+import { laneFilters } from "./view.js";
 
 // 次に動く人ごとのまとまり。区分がどれに入るかは、サーバーが決める(pr.turn)
 export const TURNS = [
@@ -65,11 +66,11 @@ export const RELATION_FILTERS = [
 ];
 export const isMine = (p) => p.relations.includes("author");
 export const awaitsMe = (p) => Boolean(p.my_review && p.my_review.state === "requested");
-// 状態の絞り込みは、これからの作業を探すためのものなので、マージ済みのPRを含めない
-export const FILTERS = [
+// 状態の絞り込みは、これからの作業を探すためのものなので、マージ済みのPRを含めない(「すべての状態」と「セッションあり」を除く)。
+// 「submit待ち」と「要レビュー」は区分にあるので、同じ名前のものを状態には置かない。
+// 区分の「要レビュー」には、バッジと違い、submit待ち、30日以上更新がないPR、下書きは入らない(サーバーの lane() が先に別の区分に決める)
+const FILTERS = [
   ["all", "すべての状態", () => true],
-  ["pending", "submit待ち", (p) => p.pending],
-  ["mine", "要レビュー", awaitsMe],
   ["theirs", "他の人のレビュー待ち", (p) => isMine(p) && p.requested],
   ["changes", "変更依頼あり", (p) => !p.merged_at && p.review === "changes_requested"],
   ["approved", "承認済み", (p) => !p.merged_at && p.review === "approved"],
@@ -78,6 +79,11 @@ export const FILTERS = [
   ["unresolved", "未解決の指摘", (p) => p.unresolved > 0],
   ["session", "セッションあり", (p) => p.sessions.length > 0],
 ];
+// マージ済みの区分は自分との関係で分けたものなので、1つにまとめる。関係では RELATION_FILTERS で絞り込める
+const LANE_FILTERS = [...laneFilters(TURNS), ["merged", "最近マージされたPR", (p) => Boolean(p.merged_at)]];
+// 選べるのは、両方を合わせて1つだけ
+export const FILTER_GROUPS = [["状態", FILTERS], ["区分", LANE_FILTERS]];
+export const matchOf = (key) => FILTER_GROUPS.flatMap(([, filters]) => filters).find((f) => f[0] === key)[2];
 
 export function ago(ms) {
   const min = Math.max(0, Math.floor((Date.now() - ms) / 60000));

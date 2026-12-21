@@ -24,7 +24,10 @@ p { margin: 0; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--stack-gap-condensed) var(--stack-gap-normal); }
 .search { flex: 1 1 240px; max-width: 420px; }
 .freshness { margin-left: auto; }
-.filters { display: flex; flex-wrap: wrap; gap: var(--stack-gap-condensed); margin-top: var(--base-size-16); }
+.filters { display: grid; gap: var(--base-size-16); margin-top: var(--base-size-16); }
+.filter-group { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--base-size-4) var(--base-size-12); }
+.filter-group > .muted { line-height: var(--control-small-size); }
+.choices { display: flex; flex-wrap: wrap; gap: var(--stack-gap-condensed); }
 .segments { display: flex; margin-top: var(--base-size-16); }
 .segments li { white-space: nowrap; }
 
@@ -87,6 +90,10 @@ button.session [data-component="text"] { overflow: hidden; text-overflow: ellips
 
 @media (max-width: 767.98px) {
   :root { --page-padding: var(--base-size-16); }
+  .filter-group { grid-template-columns: minmax(0, 1fr); }
+  /* 折り返すと、絞り込んだ結果が画面の外に出る。relative は、Primer の読み上げ用の件数(absolute)を、はみ出させないため */
+  .choices { position: relative; flex-wrap: nowrap; overflow-x: auto; }
+  .choices button { flex: none; }
   .segments { overflow-x: auto; }
   .segments > ul { flex: 1 0 auto; }
   .table .group { position: sticky; left: 0; }

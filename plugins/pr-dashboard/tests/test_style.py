@@ -29,6 +29,19 @@ class Style(unittest.TestCase):
                 lanes[lane] = turn.split('"')[0]
         self.assertEqual(lanes, pr_dashboard.TURNS)
 
+    def test_filter_names(self):
+        """状態と区分に、同じ名前の絞り込みを並べない。"""
+        source = read("model.js")
+        filters = re.search(r"^const FILTERS = \[\n(.*?)^\];", source, re.M | re.S).group(1)
+        turns = re.search(r"^export const TURNS = \[\n(.*?)^\];", source, re.M | re.S).group(1)
+        states = re.findall(r'^  \["\w+", "(.+?)"', filters, re.M)
+        lanes = re.findall(r'^    \["\w+", "(.+?)"', turns.split('  ["merged"')[0], re.M)
+        lanes += re.findall(r'\.\.\.laneFilters\(TURNS\), \["merged", "(.+?)", \(p\) => Boolean\(p\.merged_at\)\]', source)
+        self.assertIn("承認済み", states)
+        for name in ("マージできそう", "しばらく更新なし", "最近マージされたPR"):
+            self.assertIn(name, lanes)
+        self.assertEqual(len(states + lanes), len(set(states + lanes)))
+
     def test_colors(self):
         css = read("style.css")
         for turn, color in (("me", "danger"), ("done", "attention"), ("others", "success"), ("other", "neutral"),

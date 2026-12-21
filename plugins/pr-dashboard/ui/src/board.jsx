@@ -7,7 +7,7 @@ import {
   AlertIcon, ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CommentDiscussionIcon, CommentIcon, DashIcon, DotFillIcon,
   FoldIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, PersonAddIcon, SearchIcon, UnfoldIcon,
 } from "@primer/octicons-react";
-import { CI, FILTERS, LANE_LIMIT, MY_REVIEW, RELATIONS, RELATION_FILTERS, REVIEW, TURNS, ago, awaitsMe, ciDetail, isMine } from "./model.js";
+import { CI, LANE_LIMIT, MY_REVIEW, RELATIONS, RELATION_FILTERS, REVIEW, TURNS, ago, awaitsMe, ciDetail, isMine, matchOf } from "./model.js";
 import { openSession, toggleLane, toggleTurn } from "./store.js";
 
 // ------------------------------------------------------------ バッジ
@@ -243,7 +243,7 @@ function Content({ state, scope }) {
   const prs = scope.shown;
   const note = scopeNote(owner, scope);
   if (!prs.length) return <Message title="表示するPRはありません" text={`${note}${owner ? "Organizationを「すべて」にすると、ほかのPRも表示します。" : ""}`} icon={SearchIcon} />;
-  const match = FILTERS.find((f) => f[0] === filter)[2];
+  const match = matchOf(filter);
   const related = RELATION_FILTERS.find((f) => f[0] === relation)[2];
   const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = prs.filter((p) => {

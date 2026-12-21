@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Banner, BaseStyles, Button, Checkbox, Heading, SegmentedControl, Select, Spinner, Text, TextInput } from "@primer/react";
 import { BellIcon, BellSlashIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
 import { Board } from "./board.jsx";
-import { FILTERS, RELATION_FILTERS, ago, clock } from "./model.js";
+import { FILTER_GROUPS, RELATION_FILTERS, ago, clock } from "./model.js";
 import {
   isBusy, notifying, permission, refresh, setFilter, setHideDependencies, setOwner, setRelation, setSearch, start, toggleNotify, useDashboard,
 } from "./store.js";
@@ -114,13 +114,33 @@ function Relations({ state, prs, more }) {
   );
 }
 
+// 狭い画面では横にスクロールする。一部だけ見えているボタンにキーボードで移っても、ブラウザは全体を見せない。
+// マウスで押したときは、押している間にボタンが動かないよう、何もしない。
+// 別のウィンドウから戻ったときにも呼ばれるので、読んでいる位置を失わないよう、縦には動かさない(scrollIntoView は縦にも動く)
+function showFocused({ target, currentTarget: row }) {
+  if (!target.matches(":focus-visible")) return;
+  const button = target.getBoundingClientRect();
+  const visible = row.getBoundingClientRect();
+  if (button.left < visible.left) row.scrollLeft -= visible.left - button.left;
+  else if (button.right > visible.right) row.scrollLeft += button.right - visible.right;
+}
+
 function Filters({ state, prs, more }) {
   const related = prs.filter(RELATION_FILTERS.find((f) => f[0] === state.relation)[2]);
+  // マージ済みの取得の失敗は、problems に入らない
+  const moreOf = (key) => (key === "merged" ? (state.data.merged_problem ? "+" : "") : more);
   return (
-    <div className="filters" role="group" aria-label="状態で絞り込む">
-      {FILTERS.map(([key, label, match]) => (
-        <Button key={key} size="small" aria-pressed={state.filter === key} className={state.filter === key ? "selected" : undefined}
-          count={`${related.filter(match).length}${more}`} onClick={() => setFilter(key)}>{label}</Button>
+    <div className="filters">
+      {FILTER_GROUPS.map(([group, filters]) => (
+        <div key={group} className="filter-group" role="group" aria-label={`${group}で絞り込む`}>
+          <Text size="small" className="muted" aria-hidden="true">{group}</Text>
+          <div className="choices" onFocus={showFocused}>
+            {filters.map(([key, label, match]) => (
+              <Button key={key} size="small" aria-pressed={state.filter === key} className={state.filter === key ? "selected" : undefined}
+                count={`${related.filter(match).length}${moreOf(key)}`} onClick={() => setFilter(key)}>{label}</Button>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   );

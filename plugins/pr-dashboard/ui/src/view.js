@@ -37,6 +37,13 @@ export function ownerChoices(prs, owner, hideDependencies) {
   return ["", ...sorted].map((name) => [name, splitScope(prs, name, hideDependencies).shown.length]);
 }
 
+// open のPRの、区分ごとの絞り込み([キー, 名前, 判定])。turns は model.js の TURNS。
+// 状態の絞り込みにも同じキー(approved)があるので、lane: を付けて分ける
+export function laneFilters(turns) {
+  return turns.filter(([turn]) => turn !== "merged").flatMap(([, , lanes]) => lanes)
+    .map(([key, name]) => [`lane:${key}`, name, (p) => p.lane === key]);
+}
+
 const RECENT_MS = 60000;   // 読み込み直している間に届いた通知を、拾うための幅
 const OLD_MS = 600000;     // 止まっていた画面が動き出したときに、これより古い通知は出さない
 
