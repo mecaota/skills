@@ -9,7 +9,7 @@ const isBoolean = (v) => typeof v === "boolean";
 let state = {
   data: null,
   relation: "all",
-  filter: "all",
+  filters: { states: [], lanes: [] },   // グループ(FILTER_GROUPS のキー)ごとに選んだ絞り込み。空なら、絞り込まない
   search: "",
   expanded: [],   // 全件を表示している区分
   folded: loadSetting("folded", Array.isArray, []),   // 畳んでいるまとまり(TURNS のキー)
@@ -39,7 +39,8 @@ function set(patch) {
 const toggled = (keys, key) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
 
 export const setRelation = (relation) => set({ relation });
-export const setFilter = (filter) => set({ filter });
+export const toggleFilter = (group, key) => set({ filters: { ...state.filters, [group]: toggled(state.filters[group], key) } });
+export const clearFilter = (group) => set({ filters: { ...state.filters, [group]: [] } });
 export const setSearch = (search) => set({ search });
 export const toggleLane = (key) => set({ expanded: toggled(state.expanded, key) });
 

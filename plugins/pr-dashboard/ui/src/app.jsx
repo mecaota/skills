@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { Banner, BaseStyles, Button, Checkbox, Heading, SegmentedControl, Select, Spinner, Text, TextInput } from "@primer/react";
-import { BellIcon, BellSlashIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
+import { Banner, BaseStyles, Button, Checkbox, CounterLabel, Heading, SegmentedControl, Select, Spinner, Text, TextInput } from "@primer/react";
+import { BellIcon, BellSlashIcon, CheckIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
 import { Board } from "./board.jsx";
 import { FILTER_GROUPS, RELATION_FILTERS, ago, clock } from "./model.js";
 import {
-  isBusy, notifying, permission, refresh, setFilter, setHideDependencies, setOwner, setRelation, setSearch, start, toggleNotify, useDashboard,
+  clearFilter, isBusy, notifying, permission, refresh, setHideDependencies, setOwner, setRelation, setSearch, start, toggleFilter, toggleNotify,
+  useDashboard,
 } from "./store.js";
-import { notifyProblem, ownerChoices, splitScope } from "./view.js";
+import { filterMatch, notifyProblem, ownerChoices, splitScope } from "./view.js";
 import "@primer/primitives/dist/css/primitives.css";
 import "@primer/primitives/dist/css/functional/themes/dark.css";
 import "./style.css";
@@ -125,23 +126,41 @@ function showFocused({ target, currentTarget: row }) {
   else if (button.right > visible.right) row.scrollLeft += button.right - visible.right;
 }
 
+// 複数を選べるボタンは、色だけに頼らず、選んだものにチェックを付ける。「すべての…」は選択の解除なので、付けない
+function Choice({ selected, check, count, onClick, children }) {
+  return (
+    <Button size="small" aria-pressed={selected} className={selected ? "selected" : undefined}
+      leadingVisual={check && selected ? CheckIcon : undefined} count={count} onClick={onClick}>{children}</Button>
+  );
+}
+
+// 件数は、自分との関係と、もう一方のグループの選択に合うPRを数える。検索は反映しない
 function Filters({ state, prs, more }) {
   const related = prs.filter(RELATION_FILTERS.find((f) => f[0] === state.relation)[2]);
   // マージ済みの取得の失敗は、problems に入らない
   const moreOf = (key) => (key === "merged" ? (state.data.merged_problem ? "+" : "") : more);
   return (
     <div className="filters">
-      {FILTER_GROUPS.map(([group, filters]) => (
-        <div key={group} className="filter-group" role="group" aria-label={`${group}で絞り込む`}>
-          <Text size="small" className="muted" aria-hidden="true">{group}</Text>
-          <div className="choices" onFocus={showFocused}>
-            {filters.map(([key, label, match]) => (
-              <Button key={key} size="small" aria-pressed={state.filter === key} className={state.filter === key ? "selected" : undefined}
-                count={`${related.filter(match).length}${moreOf(key)}`} onClick={() => setFilter(key)}>{label}</Button>
-            ))}
+      {FILTER_GROUPS.map(([group, label, filters]) => {
+        const chosen = state.filters[group];
+        const others = related.filter(filterMatch(FILTER_GROUPS, state.filters, group));
+        return (
+          <div key={group} className="filter-group" role="group" aria-label={`${label}で絞り込む`}>
+            {/* 狭い画面では、選んだボタンが横にスクロールした先に隠れるので、選んだ数を見出しに出す(広い画面では出さない) */}
+            <Text size="small" className="muted group-label" aria-hidden="true">
+              {label}{chosen.length > 0 && <CounterLabel className="chosen">{`${chosen.length}件選択中`}</CounterLabel>}
+            </Text>
+            <div className="choices" onFocus={showFocused}>
+              <Choice selected={!chosen.length} count={`${others.length}${more}`} onClick={() => clearFilter(group)}>{`すべての${label}`}</Choice>
+              <span className="divider" aria-hidden="true" />
+              {filters.map(([key, name, match]) => (
+                <Choice key={key} selected={chosen.includes(key)} check count={`${others.filter(match).length}${moreOf(key)}`}
+                  onClick={() => toggleFilter(group, key)}>{name}</Choice>
+              ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

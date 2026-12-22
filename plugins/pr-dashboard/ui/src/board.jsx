@@ -7,9 +7,9 @@ import {
   AlertIcon, ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CommentDiscussionIcon, CommentIcon, DashIcon,
   FoldIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, SearchIcon, UnfoldIcon,
 } from "@primer/octicons-react";
-import { CI, LANE_LIMIT, RELATIONS, RELATION_FILTERS, REVIEW_ICONS, TURNS, ago, awaitsMe, ciDetail, matchOf } from "./model.js";
+import { CI, FILTER_GROUPS, LANE_LIMIT, RELATIONS, RELATION_FILTERS, REVIEW_ICONS, TURNS, ago, awaitsMe, ciDetail } from "./model.js";
 import { openSession, toggleLane, toggleTurn } from "./store.js";
-import { REVIEW_BADGES, isDecided, isMine, notionHref, reviewBadges } from "./view.js";
+import { REVIEW_BADGES, filterMatch, isDecided, isMine, notionHref, reviewBadges } from "./view.js";
 
 // ------------------------------------------------------------ バッジ
 
@@ -241,7 +241,7 @@ const firstScan = (data) => Boolean(data.scanning && !data.scanned);
 
 // scope は一覧に含めるPR(splitScope の結果)
 function Content({ state, scope }) {
-  const { data, owner, filter, relation } = state;
+  const { data, owner, filters, relation } = state;
   const all = data && data.prs;
   if (!all) {
     if (data && data.error) return <Message title="PRを取得できませんでした" text={`${data.error.message}解決したら「更新」を押してください。`} icon={AlertIcon} />;
@@ -257,7 +257,7 @@ function Content({ state, scope }) {
   const prs = scope.shown;
   const note = scopeNote(owner, scope);
   if (!prs.length) return <Message title="表示するPRはありません" text={`${note}${owner ? "Organizationを「すべて」にすると、ほかのPRも表示します。" : ""}`} icon={SearchIcon} />;
-  const match = matchOf(filter);
+  const match = filterMatch(FILTER_GROUPS, filters);
   const related = RELATION_FILTERS.find((f) => f[0] === relation)[2];
   const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = prs.filter((p) => {
@@ -265,7 +265,7 @@ function Content({ state, scope }) {
     return match(p) && related(p) && words.every((w) => text.includes(w));
   });
   if (!shown.length) return <Message title="条件に合うPRはありません" text={`絞り込みを変えてください。${note}`} icon={SearchIcon} />;
-  const narrowed = filter !== "all" || relation !== "all" || words.length > 0;
+  const narrowed = Object.values(filters).some((keys) => keys.length > 0) || relation !== "all" || words.length > 0;
   const clear = !narrowed && !owner && !data.problems.length && !firstScan(data) && !prs.some((p) => p.turn === "me");
   const old = clear ? prs.filter((p) => p.lane === "stale" && (awaitsMe(p) || (isMine(p) && p.problem))).length : 0;
   const minute = Math.floor(Date.now() / 60000);

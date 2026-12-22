@@ -97,6 +97,15 @@ export function notionHref(url) {
   return /^https:\/\/(app\.notion\.com|www\.notion\.so)\//.test(url) ? url : undefined;
 }
 
+// 状態と区分の絞り込みを合わせた判定。groups は model.js の FILTER_GROUPS、chosen はグループごとに選んだキーの配列。
+// 同じグループの中では、選んだどれかに当てはまればよい。グループの間では、すべてに当てはまる。何も選んでいないグループは、絞り込まない。
+// skip に指定したグループは、判定に使わない(そのグループのボタンの件数を数えるため)
+export function filterMatch(groups, chosen, skip) {
+  const tests = groups.filter(([group]) => group !== skip && chosen[group]?.length)
+    .map(([group, , filters]) => filters.filter(([key]) => chosen[group].includes(key)).map(([, , match]) => match));
+  return (p) => tests.every((matches) => matches.some((match) => match(p)));
+}
+
 const RECENT_MS = 60000;   // 読み込み直している間に届いた通知を、拾うための幅
 const OLD_MS = 600000;     // 止まっていた画面が動き出したときに、これより古い通知は出さない
 
