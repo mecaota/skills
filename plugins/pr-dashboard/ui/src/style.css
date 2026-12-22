@@ -81,12 +81,11 @@ button.toggle[aria-expanded="true"]:not(:hover, :active) { background: transpare
 .badge { gap: var(--base-size-4); }
 .badge.me { border-color: var(--borderColor-danger-emphasis); background: var(--bgColor-danger-emphasis); color: var(--fgColor-onEmphasis); font-weight: var(--base-text-weight-semibold); }
 
-/* ---------- セッション */
-.session { max-width: 100%; min-width: 0; }
-button.session { min-width: 0; }
-button.session [data-component="buttonContent"] { flex: 0 1 auto; min-width: 0; }
-button.session [data-component="text"] { overflow: hidden; text-overflow: ellipsis; }
-.session.archived { color: var(--fgColor-muted); }
+/* ---------- セッションと Notion のページを開くボタン */
+.cell .opener { max-width: 100%; min-width: 0; }
+.cell .opener [data-component="buttonContent"] { flex: 0 1 auto; min-width: 0; }
+.cell .opener [data-component="text"] { overflow: hidden; text-overflow: ellipsis; }
+.cell .opener.archived { color: var(--fgColor-muted); }
 
 @media (max-width: 767.98px) {
   :root { --page-padding: var(--base-size-16); }

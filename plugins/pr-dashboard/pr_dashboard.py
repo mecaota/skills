@@ -4,9 +4,11 @@
 GitHub は gh CLI のログインを使って読むだけで、書き込みはしない。
 """
 import datetime
+import html
 import http.client
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -33,9 +35,11 @@ POKE_MIN_SEC = 10     # イベントによる取得の最短間隔
 BACK_MIN_SEC = 30     # 画面に戻ったときに、前回の取得からこれだけたっていれば取得する
 POKE_AGAIN_SEC = 20   # GitHub の検索や CI に反映されるのを待って、もう一度取得するまでの時間
 GH_TIMEOUT_SEC = 40
-CHECKS_TIMEOUT_SEC = 15   # 1回の待ち時間と、新たに読み始めるのをやめるまでの時間。 CI の内訳が読めなくても一覧は出せるので、長くは待たない
+CHECKS_TIMEOUT_SEC = 15   # 1回の待ち時間と、新たに読み始めるのをやめるまでの時間。CI の内訳や Notion のリンクが読めなくても一覧は出せるので、長くは待たない
 CHECKS_SIZE = 10      # CI の内訳を、1回に読む PR の数。多いと GitHub 側で時間切れになる
 CHECKS_PAGES = 10     # CI の内訳を読むページ数の上限(1ページ100件)
+NOTION_SIZE = 20      # Notion のリンクを、1回に探す PR の数。本文を読むので、多いと GitHub 側で時間切れになる
+NOTION_PAGES = 5      # Notion のリンクを探すコメントのページ数の上限(1ページ100件)
 PAGE_SIZE = 50
 MAX_PAGES = 20        # GitHub の検索が返す上限(1000件)に合わせる
 SESSION_ID_RE = re.compile(r"local_[A-Za-z0-9-]{1,64}")
@@ -115,7 +119,7 @@ query($q: String!, $endCursor: String) {
     issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number title url isDraft updatedAt mergedAt headRefName
+      id number title url isDraft updatedAt mergedAt headRefName
       repository { nameWithOwner }
       headRepository { nameWithOwner }
       author { login __typename }
@@ -144,6 +148,17 @@ query($ids: [ID!]!, $endCursor: String) { nodes(ids: $ids) { ... on PullRequest 
       ... on StatusContext { state }
     }
   } }
+} } }
+"""
+
+# PR のコメント。Notion のリンクを探すために読む
+NOTION_QUERY = """
+query($ids: [ID!]!, $endCursor: String) { nodes(ids: $ids) { ... on PullRequest {
+  id url
+  comments(first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { author { __typename login } editor { __typename login } lastEditedAt body }
+  }
 } } }
 """
 
@@ -731,6 +746,88 @@ def fetch_merged(query=run_gh_merged):
     return fetch_search(MERGED_TERMS, query)
 
 
+# Notion の GitHub 連携は、PR とページがつながると、ページへのリンクだけを書いたコメントを PR に付ける
+NOTION_BOT = {"__typename": "Bot", "login": "notion-workspace"}
+NOTION_HOSTS = ("app.notion.com", "www.notion.so")
+_NOTION_COMMENT = re.compile(r'<a href="([^"]+)">((?:(?!</a>).)*)</a>', re.S)
+_NOTION_PATH = re.compile(r"/[\w%./~-]*?([0-9a-f]{32})", re.A)
+
+
+def notion_page(comment):
+    """Notion の連携が付けたコメントなら、(ページの ID, {"title", "url"}) を返す。"""
+    if comment.get("author") != NOTION_BOT:
+        return None   # 誰でも同じ形のコメントを書けるので、連携のものだけを使う
+    if comment.get("lastEditedAt") and comment.get("editor") != NOTION_BOT:
+        return None   # リポジトリに書き込める人は、連携のコメントも書き換えられる
+    link = _NOTION_COMMENT.fullmatch((comment.get("body") or "").strip())
+    if not link:
+        return None
+    try:
+        parts = urlsplit(html.unescape(link.group(1)))
+    except ValueError:
+        return None
+    path = _NOTION_PATH.fullmatch(parts.path)
+    if parts.scheme != "https" or parts.netloc not in NOTION_HOSTS or not path:
+        return None
+    return path.group(1), {"title": html.unescape(link.group(2)).strip() or "無題",
+                           "url": "https://%s%s" % (parts.netloc, parts.path)}
+
+
+def run_gh_notion(ids, cursor):
+    """コメントの1ページを、PR ごとに返す。"""
+    fields = ["ids[]=" + i for i in ids]
+    if cursor:
+        fields.append("endCursor=" + cursor)
+    nodes, had_errors = gh_graphql(NOTION_QUERY, fields, lambda data: list(data["nodes"]), CHECKS_TIMEOUT_SEC)
+    if had_errors:   # 欠けたコメントで、前回のリンクを消さない
+        raise GhError("other")
+    return nodes
+
+
+def fetch_notion(ids, query=run_gh_notion):
+    """PR につながる Notion のページを、{PR の URL: ページの一覧} で返す。
+
+    読めなかった PR は含めない。
+    """
+    pages = {}
+    deadline = time.monotonic() + CHECKS_TIMEOUT_SEC
+
+    def ask(ids, cursor):
+        if time.monotonic() > deadline:
+            raise GhError("offline")
+        return query(ids, cursor)
+
+    def read(node):
+        found, comments = {}, node["comments"]
+        for page in range(1, NOTION_PAGES + 1):
+            found.update(p for p in map(notion_page, _nodes(comments)) if p)
+            if not comments["pageInfo"]["hasNextPage"] or page == NOTION_PAGES:
+                break
+            comments = ask([node["id"]], comments["pageInfo"]["endCursor"])[0]["comments"]
+        pages[node["url"]] = [dict(p, id=i) for i, p in found.items()]
+
+    def one(chunk):
+        try:
+            nodes = ask(chunk, None)
+        except Exception as e:   # 想定外の応答でも、読めた PR の結果は生かす
+            # 読めない PR が混ざっているだけなら、分ければほかの PR は読める
+            if len(chunk) > 1 and getattr(e, "kind", "other") == "other":
+                half = len(chunk) // 2
+                one(chunk[:half])
+                one(chunk[half:])
+            return
+        for node in nodes:
+            try:
+                read(node)
+            except Exception:
+                pass
+
+    if ids:
+        with ThreadPoolExecutor(len(SEARCHES)) as pool:
+            list(pool.map(one, [ids[i:i + NOTION_SIZE] for i in range(0, len(ids), NOTION_SIZE)]))
+    return pages
+
+
 def merge_groups(groups):
     """検索の結果を、PR ごとに1件にまとめる。"""
     found, nodes = {}, {}
@@ -762,10 +859,12 @@ def add_merged(prs, group):
 class PrCache:
     """GitHub の結果を持ち、必要なときに裏で1本だけ読み直す。時間が経っただけでは読み直さない。"""
 
-    def __init__(self, fetch=fetch_all, fetch_pending=fetch_pending, fetch_merged=fetch_merged):
+    def __init__(self, fetch=fetch_all, fetch_pending=fetch_pending, fetch_merged=fetch_merged,
+                 fetch_notion=fetch_notion):
         self._fetch = fetch
         self._fetch_pending = fetch_pending
         self._fetch_merged = fetch_merged
+        self._fetch_notion = fetch_notion
         self._lock = threading.Lock()
         self._poked = threading.Condition(self._lock)
         self._soon = self._again = None   # イベントによる取得の予定(すぐ / 反映を待って)
@@ -779,6 +878,8 @@ class PrCache:
         self._pending_problems = []
         self._merged = None   # fetch_merged の結果
         self._merged_problem = False   # マージ済みの PR に、欠けや失敗があるか
+        self._notion = {}      # PR の URL -> つながる Notion のページ
+        self._notion_problem = False   # Notion のページに、読めなかったものがあると知らせるか
         self._scanning = self._scanned = False   # 探しているか / 一度でも探し終えたか
         self._scan_next = None   # 次に探すときに、読み直さなくてよい PR の URL
         self._prs = None
@@ -802,10 +903,13 @@ class PrCache:
             elif wanted and not self._running:
                 self._running = True
                 threading.Thread(target=self._refresh, daemon=True).start()
-            prs = None if self._prs is None else [classify(pr) for pr in self._prs if not is_expired(pr)]
+            prs = None if self._prs is None else [
+                dict(classify(pr), notion=self._notion.get(pr["url"], []))
+                for pr in self._prs if not is_expired(pr)]
             return {"prs": prs, "problems": self._problems + self._pending_problems,
                     "fetched_at": self._fetched_at, "error": self._error,
                     "refreshing": self._running, "merged_problem": self._merged_problem,
+                    "notion_problem": self._notion_problem,
                     "scanning": self._scanning, "scanned": self._scanned}
 
     def poke(self):
@@ -891,7 +995,8 @@ class PrCache:
         self._groups, self._pending, self._prs = groups, pending, prs
 
     def _serve_scans(self):
-        """取得のたびに1回、検索では見つからない Pending のレビューと、マージ済みの PR を探す。
+        """取得のたびに1回、検索では見つからない Pending のレビューと、マージ済みの PR と、
+        Notion のページを探す。
 
         遅くても一覧の更新を妨げないよう、取得とは別に行う。探している間に次の取得が
         終わったら、探し終えてから、まとめてもう1回探す。
@@ -909,6 +1014,11 @@ class PrCache:
                 pass
             with self._lock:
                 self._scanned = True
+            try:
+                self._read_notion()
+            except Exception:   # 想定外の応答でも、次に探すのを止めない
+                with self._lock:
+                    self._notion_problem = True
 
     def _scan(self, orgs, known):
         def one(org):
@@ -946,6 +1056,19 @@ class PrCache:
         except Exception:
             with self._lock:
                 self._merged_problem = True
+
+    def _read_notion(self):
+        """一覧にある PR につながる Notion のページを読む。読めなかった PR は、前回の結果を残す。"""
+        with self._lock:
+            groups = [*self._groups.values(), *self._pending.values(), self._merged or {"nodes": []}]
+            wanted = {n["url"]: n["id"] for g in groups for n in g["nodes"] if n.get("id")}
+        # 一緒に読む PR と順番を毎回変え、読めない PR や時間切れの影響を、いつも同じ PR が受けないようにする
+        ids = random.sample(list(wanted.values()), len(wanted))
+        pages = self._fetch_notion(ids)
+        with self._lock:
+            self._notion = {url: p for url, p in {**self._notion, **pages}.items() if url in wanted}
+            # ページが1つもなければ、Notion を使っていない人かもしれないので、1つも読めなかったときだけ知らせる
+            self._notion_problem = not wanted.keys() <= pages.keys() and (not pages or any(self._notion.values()))
 
 
 def merge_all(groups, pending):

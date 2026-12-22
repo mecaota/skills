@@ -9,7 +9,7 @@ import {
 } from "@primer/octicons-react";
 import { CI, LANE_LIMIT, RELATIONS, RELATION_FILTERS, REVIEW_ICONS, TURNS, ago, awaitsMe, ciDetail, matchOf } from "./model.js";
 import { openSession, toggleLane, toggleTurn } from "./store.js";
-import { REVIEW_BADGES, isDecided, isMine, reviewBadges } from "./view.js";
+import { REVIEW_BADGES, isDecided, isMine, notionHref, reviewBadges } from "./view.js";
 
 // ------------------------------------------------------------ バッジ
 
@@ -27,6 +27,11 @@ const ReviewBadge = ({ name, tone }) => <Badge text={REVIEW_TEXT[name] || name} 
 const SmallLabel = ({ children }) => <Label variant="secondary">{children}</Label>;
 
 // ------------------------------------------------------------ PRの行
+
+// 表の列([見出し], 幅)
+const COLUMNS = [["PR", "レビュー", "CI", "コメント", "Claudeセッション"], "minmax(280px, 1fr) 184px 136px 124px 248px"];
+// Notion のページが1つもなければ、列ごと出さない(Notion を使っていない人の画面を変えないため)
+const NOTION_COLUMNS = [[...COLUMNS[0], "Notion"], "minmax(280px, 1fr) 184px 136px 124px 232px 200px"];
 
 function ReviewCell({ pr }) {
   const mine = pr.my_review;
@@ -80,9 +85,19 @@ function Session({ session, focusKey }) {
   const { archived, id, title } = session;
   return (
     <Button size="small" leadingVisual={archived ? ArchiveIcon : LinkExternalIcon}
-      className={archived ? "session archived" : "session"} title={`Claudeで開く: ${title}${archived ? "(アーカイブ済み)" : ""}`}
+      className={archived ? "opener archived" : "opener"} title={`Claudeで開く: ${title}${archived ? "(アーカイブ済み)" : ""}`}
       trailingVisual={archived ? <SmallLabel>アーカイブ済み</SmallLabel> : undefined}
       data-key={focusKey} onClick={() => openSession(id)}>
+      {title}
+    </Button>
+  );
+}
+
+function NotionPage({ page, focusKey }) {
+  const { title, url } = page;
+  return (
+    <Button as="a" size="small" leadingVisual={LinkExternalIcon} className="opener" title={`Notionで開く: ${title}`}
+      data-key={focusKey} href={notionHref(url)} target="_blank" rel="noreferrer">
       {title}
     </Button>
   );
@@ -111,7 +126,7 @@ function Pr({ pr }) {
 }
 
 // minute は、「n分前」を進めるために受け取る
-const Row = memo(function Row({ pr, minute }) {
+const Row = memo(function Row({ pr, columns, minute }) {
   return (
     <Table.Row className="row">
       <Table.Cell scope="row" className="main"><Pr pr={pr} /></Table.Cell>
@@ -123,6 +138,13 @@ const Row = memo(function Row({ pr, minute }) {
           {pr.sessions.map((s) => <Session key={s.id} session={s} focusKey={`${pr.url} ${s.id}`} />)}
         </div>
       </Table.Cell>
+      {columns === NOTION_COLUMNS && (
+        <Table.Cell>
+          <div className="cell">
+            {pr.notion.map((page) => <NotionPage key={page.id} page={page} focusKey={`${pr.url} ${page.id}`} />)}
+          </div>
+        </Table.Cell>
+      )}
     </Table.Row>
   );
 });
@@ -130,22 +152,22 @@ const Row = memo(function Row({ pr, minute }) {
 // ------------------------------------------------------------ 区分とまとまり
 
 // 区分の見出し。Table.Group は、説明を付けられず、件数を英語で読み上げるので使わない
-function Lane({ lane: [key, name, hint], items, showAll, expanded, minute }) {
+function Lane({ lane: [key, name, hint], items, columns, showAll, expanded, minute }) {
   const open = showAll || expanded.includes(key) || items.length <= LANE_LIMIT;
   return (
     <>
       <Table.Body>
         <Table.Row>
-          <Table.Header className="group" colSpan={5}>
+          <Table.Header className="group" colSpan={columns[0].length}>
             <strong>{name}</strong><span>{items.length}件</span>{hint && <span>{hint}</span>}
           </Table.Header>
         </Table.Row>
       </Table.Body>
       <Table.Body>
-        {(open ? items : items.slice(0, LANE_LIMIT)).map((pr) => <Row key={pr.url} pr={pr} minute={minute} />)}
+        {(open ? items : items.slice(0, LANE_LIMIT)).map((pr) => <Row key={pr.url} pr={pr} columns={columns} minute={minute} />)}
         {!showAll && items.length > LANE_LIMIT && (
           <Table.Row>
-            <Table.Cell className="wide" colSpan={5}>
+            <Table.Cell className="wide" colSpan={columns[0].length}>
               <Button size="small" variant="invisible" leadingVisual={open ? FoldIcon : UnfoldIcon} aria-expanded={open}
                 className="toggle" data-key={`more ${key}`} onClick={() => toggleLane(key)}>
                 {open ? `はじめの${LANE_LIMIT}件だけを表示` : `ほか${items.length - LANE_LIMIT}件を表示`}
@@ -165,7 +187,7 @@ function toggleInPlace(button, turn) {
   window.scrollBy({ top: button.getBoundingClientRect().top - top, behavior: "instant" });
 }
 
-function Turn({ turn: [turn, label, lanes], prs, state, narrowed, showAll, minute }) {
+function Turn({ turn: [turn, label, lanes], prs, columns, state, narrowed, showAll, minute }) {
   const open = !state.folded.includes(turn);
   const id = `turn-${turn}`;
   return (
@@ -179,16 +201,16 @@ function Turn({ turn: [turn, label, lanes], prs, state, narrowed, showAll, minut
         {!open && narrowed && <Text className="detail">{`条件に合うPRが${prs.length}件あります`}</Text>}
       </Heading>
       {open && (
-        <Table aria-labelledby={id} className="table" gridTemplateColumns="minmax(280px, 1fr) 184px 136px 124px 248px">
+        <Table aria-labelledby={id} className="table" gridTemplateColumns={columns[1]}>
           <Table.Head>
             <Table.Row>
-              {["PR", "レビュー", "CI", "コメント", "Claudeセッション"].map((t) => <Table.Header key={t}>{t}</Table.Header>)}
+              {columns[0].map((t) => <Table.Header key={t}>{t}</Table.Header>)}
             </Table.Row>
           </Table.Head>
           {lanes.map((lane) => {
             const items = prs.filter((p) => p.lane === lane[0]);
             return items.length > 0
-              && <Lane key={lane[0]} lane={lane} items={items} showAll={showAll} expanded={state.expanded} minute={minute} />;
+              && <Lane key={lane[0]} lane={lane} items={items} columns={columns} showAll={showAll} expanded={state.expanded} minute={minute} />;
           })}
         </Table>
       )}
@@ -247,6 +269,7 @@ function Content({ state, scope }) {
   const clear = !narrowed && !owner && !data.problems.length && !firstScan(data) && !prs.some((p) => p.turn === "me");
   const old = clear ? prs.filter((p) => p.lane === "stale" && (awaitsMe(p) || (isMine(p) && p.problem))).length : 0;
   const minute = Math.floor(Date.now() / 60000);
+  const columns = all.some((p) => p.notion.length) ? NOTION_COLUMNS : COLUMNS;   // 絞り込んでも、列は変えない
   return (
     <>
       {clear && (
@@ -256,7 +279,7 @@ function Content({ state, scope }) {
       )}
       {TURNS.map((turn) => {
         const items = shown.filter((p) => p.turn === turn[0]);
-        return items.length > 0 && <Turn key={turn[0]} turn={turn} prs={items} state={state}
+        return items.length > 0 && <Turn key={turn[0]} turn={turn} prs={items} columns={columns} state={state}
           narrowed={narrowed} showAll={words.length > 0} minute={minute} />;
       })}
     </>
@@ -284,6 +307,7 @@ export class Board extends Component {
       <main ref={this.root}>
         <Content {...this.props} />
         {data && data.prs && data.merged_problem && <Text as="p" size="small" className="merged-problem muted">マージ済みのPRに、取得できなかったものがあります。</Text>}
+        {data && data.prs && data.notion_problem && <Text as="p" size="small" className="merged-problem muted">Notionのリンクに、取得できなかったものがあります。「更新」を押すと、読み直します。</Text>}
       </main>
     );
   }

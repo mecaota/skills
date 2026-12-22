@@ -15,7 +15,7 @@ NODE = shutil.which("node")
 class View(unittest.TestCase):
     def js(self, expression, storage="throw new Error('使えない')"):
         """view.js を読み込んで式を評価する。storage は localStorage を返す関数の中身。"""
-        names = ("REVIEW_BADGES, badgeFilters, freshAlerts, laneFilters, loadSetting, notifyProblem, ownerChoices, "
+        names = ("REVIEW_BADGES, badgeFilters, freshAlerts, laneFilters, loadSetting, notifyProblem, notionHref, ownerChoices, "
                  "reviewBadges, saveSetting, splitScope")
         script = ("import {%s} from %s;\n"
                   "Object.defineProperty(globalThis, 'localStorage', {get() {%s}});\n"
@@ -153,6 +153,13 @@ class View(unittest.TestCase):
                 (0, 900000, 900000, [])):
             got = self.js("freshAlerts(%s, %d, %d, %d)" % (alerts, seen, opened, now))
             self.assertEqual([a["id"] for a in got], expected)
+
+    def test_notion_href(self):
+        for url in ("https://app.notion.com/p/x", "https://www.notion.so/x"):
+            self.assertEqual(self.js("notionHref('%s')" % url), url)
+        for url in ("http://app.notion.com/x", "https://app.notion.com.evil.example/", "https://app.notion.com@evil.example/",
+                    "javascript:alert(1)", " https://evil.example/https://app.notion.com/"):
+            self.assertIsNone(self.js("notionHref('%s') ?? null" % url), url)
 
     def test_notify_problem(self):
         for permission, word in (("granted", ""), ("denied", "http://x"), ("default", "許可"),

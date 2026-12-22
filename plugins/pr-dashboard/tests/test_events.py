@@ -313,7 +313,7 @@ class Poke(unittest.TestCase):
 
     def test_stale_without_fetch(self):
         """取得し直さなくても、30日たった PR は自分の作業から外れる。"""
-        pr = dict.fromkeys(("conflict", "answered", "unresolved", "has_reviewer", "my_review", "pending"))
+        pr = dict.fromkeys(("url", "conflict", "answered", "unresolved", "has_reviewer", "my_review", "pending"))
         pr.update(updated_at=d.datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
                   relations=["author"], draft=True, review="none", ci={"state": "none"})
         self.cache._prs, self.cache._shown = [d.classify(pr)], True
