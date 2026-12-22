@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: メインセッションを、自分では作業しない指揮塔(管理職)として振る舞わせ、仕事をサブセッションとサブエージェントに下請けに出すスキル。タスクの分割、サブセッションの起動、文脈を持つ既存セッションへの伝達、サブエージェントへの委譲、完了報告の確認、ユーザーへの取り次ぎ、後片付けまでを担う。オプション scope で、どこまで下請けに出すか(all / heavy / changes)を、via で、委譲の手段(auto / sessions / agents)を、session_per_task で、タスクごとにサブセッションを立ち上げるか(true / false)を指定できる。役ごとのモデル(advisor / designer / leader / coder / assister)も指定できる。self_archive で、作業を終えたサブセッションが親の合図を受けて自らをアーカイブするか(true / false)を、before_archive で、そのアーカイブの前に親が実行するスキル(retrospective など)を指定できる。既定は scope=all, via=auto, session_per_task=true, self_archive=true で、メインはいっさい作業しない。自動起動の hook(/orchestrator:autostart で切り替え)が有効なときは、ユーザー入力時に起動を促される。「指揮塔になって」「管理職として動いて」「各タスクをサブセッションに分けて」「全部サブエージェントに任せて」「今後の作業は全部委譲して」「丸投げモードにして」「重い作業だけ委譲して」「orchestrator」などの依頼で使う。
+description: メインセッションを、自分では作業しない指揮塔(管理職)として振る舞わせ、仕事をサブセッションとサブエージェントに下請けに出すスキル。タスクの分割、サブセッションの起動、文脈を持つ既存セッションへの伝達、サブエージェントへの委譲、完了報告の確認、ユーザーへの取り次ぎ、後片付けまでを担う。オプション scope で、どこまで下請けに出すか(all / heavy / changes)を、via で、委譲の手段(auto / sessions / agents)を、session_per_task で、タスクごとにサブセッションを立ち上げるか(true / false)を指定できる。役ごとのモデル(planner / designer / leader / coder / assister)も指定できる。self_archive で、作業を終えたサブセッションが親の合図を受けて自らをアーカイブするか(true / false)を、before_archive で、そのアーカイブの前に親が実行するスキル(retrospective など)を指定できる。既定は scope=all, via=auto, session_per_task=true, self_archive=true で、メインはいっさい作業しない。自動起動の hook(/orchestrator:autostart で切り替え)が有効なときは、ユーザー入力時に起動を促される。「指揮塔になって」「管理職として動いて」「各タスクをサブセッションに分けて」「全部サブエージェントに任せて」「今後の作業は全部委譲して」「丸投げモードにして」「重い作業だけ委譲して」「orchestrator」などの依頼で使う。
 version: 4
 ---
 
@@ -29,7 +29,7 @@ version: 4
 
 ## オプション
 
-指定方法は、スキルの引数(例: `scope=heavy via=agents session_per_task=false`、`scope=heavy advisor=opus`、`self_archive=false`)か、自然言語(「重い作業だけ委譲して」「サブエージェントだけで」「視覚レビューは Opus で」)。読み取れない場合は既定値を使い、使った値を開始時の宣言に明記する。
+指定方法は、スキルの引数(例: `scope=heavy via=agents session_per_task=false`、`scope=heavy planner=opus`、`self_archive=false`)か、自然言語(「重い作業だけ委譲して」「サブエージェントだけで」「視覚レビューは Opus で」)。読み取れない場合は既定値を使い、使った値を開始時の宣言に明記する。
 
 ### scope: どこまで下請けに出すか
 
@@ -96,7 +96,7 @@ version: 4
 
 | 役 | オプション | Claude Code 標準との対応 | 既定値 |
 |---|---|---|---|
-| プランナー(難しい設計・判断) | `advisor` | `--advisor`(settings の `advisorModel`) | `fable` |
+| プランナー(難しい設計・判断) | `planner` | なし(独自) | `fable` |
 | プロダクトオーナー(視覚レビュー、デザイン・モデリングの構築) | `designer` | なし(独自) | `fable` |
 | チームリーダー(サブセッションのマネジメント、結果の集約) | `leader` | なし(独自) | `opus` |
 | コーダー(実装、Unity の操作、コードの確認) | `coder` | なし(独自) | `auto` |
@@ -104,11 +104,10 @@ version: 4
 
 総監督(ユーザー)と、エンジニアリングマネージャー(メインセッション)はオプションにしない。メインのモデルはスキルからは変えない。
 
-- 値は alias(`fable` `opus` `sonnet` `haiku`)かフルID(`claude-fable-5-2` `claude-opus-5-5` `claude-sonnet-5-5` `claude-haiku-5-5`)で受け付ける。`Agent` の `model` には alias に直して渡し、`start_session` の `model` にはフルIDに直して渡す(「配役(モデルの割り当て)」節の指定値の表を使う)
+- 値は alias(`fable` `opus` `sonnet` `haiku`)かフルID(`claude-fable-5-2` `claude-opus-5-6` `claude-sonnet-5-6` `claude-haiku-5-5`)で受け付ける。`Agent` の `model` には alias に直して渡し、`start_session` の `model` にはフルIDに直して渡す(「配役(モデルの割り当て)」節の指定値の表を使う)
 - `coder` だけは `auto` も受け付ける。`auto` は難度で分ける設定で、小さく明確な実装は `sonnet`、Unity の操作・込み入った実装・コードの確認は `opus` にする。alias かフルIDを指定すると、すべての実装をそのモデルに固定する
-- 引数は `key=value` のほか、CLI 風の `--advisor fable` や `--advisor=fable`、自然言語(「視覚レビューは Opus で」「事務係は Sonnet に」)でもよい
+- 引数は `key=value` のほか、CLI 風の `--planner fable` や `--planner=fable`、自然言語(「視覚レビューは Opus で」「事務係は Sonnet に」)でもよい
 - `leader`: 決めるのは、`start_session` で起動するサブセッションのモデル。サブセッションの中の作業は、そのサブセッションが配役表に従ってさらに委譲する
-- `advisor`: 名前は Claude Code 標準の advisor に合わせたが、決めるのは、このスキルが起動するプランナー担当のモデルだけ。Claude Code の `advisorModel` 設定や advisor ツールは変更しない
 - `assister`: 決めるのは、このスキルが起動する事務係のモデルだけ。探索(検索・読み取り)もここに含み、組み込みの `Explore` サブエージェントを使うときも `model` にこの値を渡す。環境変数は変更しない
 
 ## 前提の確認
@@ -137,7 +136,7 @@ version: 4
 `<配役>` には、配役のオプションの値を入れる。長くなりすぎないよう、既定値から変えた役だけを書く。
 
 - すべて既定値のとき: `配役=既定`
-- 変えた役があるとき: `advisor=opus, coder=sonnet, ほかの配役は既定`
+- 変えた役があるとき: `planner=opus, coder=sonnet, ほかの配役は既定`
 
 直後に依頼があれば、そのまま委譲に進む。
 
@@ -157,7 +156,7 @@ version: 4
 
 ## 配役(モデルの割り当て)
 
-どの担当をどのモデルに任せるかは、配役のオプション(「オプション」節)の値で決める。下の表の配役は既定値。ほかの節でモデルを選ぶときも、ここを参照する。以下、「`advisor`(既定 Fable)」のような書き方は、そのオプションの値を指す。
+どの担当をどのモデルに任せるかは、配役のオプション(「オプション」節)の値で決める。下の表の配役は既定値。ほかの節でモデルを選ぶときも、ここを参照する。以下、「`planner`(既定 Fable)」のような書き方は、そのオプションの値を指す。
 
 ### クレジット(配役表)
 
@@ -167,7 +166,7 @@ version: 4
 | プロダクトオーナー | Fable | `designer` | 見た目の判断(視覚レビュー、デザイン全般のレビュー)、狙いどおりかの判断、モデリングやデザインの構築 |
 | エンジニアリングマネージャー | Opus | なし(スキルからは変えない) | メインセッション(指揮塔)そのもの |
 | チームリーダー | Opus | `leader` | サブセッションのマネジメント(中の作業を委譲し、結果を集約(Reduce)・取りまとめてメインに報告する) |
-| プランナー | Fable | `advisor` | 難しい設計・判断 |
+| プランナー | Fable | `planner` | 難しい設計・判断 |
 | コーダー | Sonnet / Opus(難度で分ける) | `coder`(既定 `auto`) | 実装、Unity の操作、コードの確認 |
 | 事務係 | Haiku | `assister` | 探索(検索・読み取り)と、簡単で明確な、反復の要る単純作業 |
 
@@ -176,14 +175,14 @@ version: 4
 | モデル | `Agent` の `model` | `start_session` の `model` |
 |---|---|---|
 | Fable | `fable` | `claude-fable-5-2` |
-| Opus | `opus` | `claude-opus-5-5` |
-| Sonnet | `sonnet` | `claude-sonnet-5-5` |
+| Opus | `opus` | `claude-opus-5-6` |
+| Sonnet | `sonnet` | `claude-sonnet-5-6` |
 | Haiku | `haiku` | `claude-haiku-5-5` |
 
 ### 各役の受け持ち
 
 - **プロダクトオーナー(`designer`、既定 Fable)**: 撮った画像(スクリーンショット、レンダリング結果など)を見て、絵が崩れていないか、前と同じに見えるか(回帰していないか)、狙った表現になっているかを判断する。参考画像との見比べも受け持つ。視覚レビューに限らず、デザイン全般のレビューと、モデリングやデザインの構築(3Dモデルの作成、UI や画面のデザイン、Figma でのデザイン作成など)も `designer` のモデルに任せる
-- **プランナー(`advisor`、既定 Fable)**: 次のような、難しい設計と判断を受け持つ
+- **プランナー(`planner`、既定 Fable)**: 次のような、難しい設計と判断を受け持つ
   - 仕組み全体の設計(既存コードの組み立てを一から考え直す、など)
   - 立体の形の判断(参考画像からの形の読み取り、3Dモデルのアーマチュアの組み方が妥当か、など)
   - Unity シーンの組み方の判断(新しい構成や複雑な構成のとき)
@@ -197,7 +196,7 @@ version: 4
 ### 迷ったとき
 
 - 視覚(画像の良し悪し)の判断、デザインのレビュー、モデリングやデザインの構築なら `designer`(既定 Fable)
-- 立体の形、シーンの構成、仕組み全体の設計が絡めば `advisor`(既定 Fable)
+- 立体の形、シーンの構成、仕組み全体の設計が絡めば `planner`(既定 Fable)
 - 方針が決まっていて手を動かすだけなら `coder`。`auto` なら、小さく明確なものは Sonnet、込み入ったものは Opus
 - 複数の結果の集約・取りまとめや、サブセッションとしてタスクを任せるなら `leader`(既定 Opus)
 - 検索・読み取りで結論を返すだけ、または判断が要らない繰り返しなら `assister`(既定 Haiku)
@@ -207,7 +206,7 @@ version: 4
 
 | 作業の性質 | 置き場所 |
 |---|---|
-| 調べ物、読み取り、集計、検証など、結論だけが欲しい | `Agent`。モデルは配役表に従う(探索と判断の要らない反復は `assister`、複数の結果の集約は `leader`、視覚レビューやデザインのレビューは `designer`、難しい設計は `advisor` の値)。調べ物は `Explore` や `researcher`、方針の設計は `Plan` |
+| 調べ物、読み取り、集計、検証など、結論だけが欲しい | `Agent`。モデルは配役表に従う(探索と判断の要らない反復は `assister`、複数の結果の集約は `leader`、視覚レビューやデザインのレビューは `designer`、難しい設計は `planner` の値)。調べ物は `Explore` や `researcher`、方針の設計は `Plan` |
 | ブランチ・PR・ファイルの変更が残る実装、途中で開いて確認・指示したくなる長い作業 | 独立したサブセッション(`start_session`) |
 | 既存のサブセッションの文脈の続き | そのセッションへ伝達(`send_message` / `SendMessage`) |
 
@@ -243,7 +242,7 @@ version: 4
 - `context`: 既定は `fresh`。直前の会話に強く依存し、短いときだけ `fork`。`fresh` では `prompt`(指示書)と `background`(経緯。80文字以上)が必須。`prompt` は次の節の指示書の形式で書き、`background` にはここまでの経緯を書く
 - `wake_when_done`: `true`。完了時にメインが起こされる
 - `use_worktree`: 読み取りだけなら `false`。コードを書く実装は `true` にして `branch_name` を付ける。同じファイルを触る書き手は同時に動かさない
-- `model`: `leader` の値をフルIDで渡す(既定 `claude-opus-5-5`)。中の作業(探索、設計、実装、検証など)は、そのサブセッションが配役表に従って委譲する
+- `model`: `leader` の値をフルIDで渡す(既定 `claude-opus-5-6`)。中の作業(探索、設計、実装、検証など)は、そのサブセッションが配役表に従って委譲する
 - `self_archive=true` のときは、`prompt` に「指示書(brief)の書き方」節の自己アーカイブの定型文を写す。`fresh` のサブセッションはこの SKILL.md を読まないため、写さなければ握手が成り立たない。`fork` でも写す
 - `prompt` は、`self_archive` の値に関係なく、`prompt` 引数の1行目(アプリが前に付ける Background などは除く)を `[orchestrator:subsession]` だけにし、指示書の中に「このセッションでは orchestrator スキルを起動しない(指揮塔にならない)」と書く。自動起動の hook と、起動されたスキル自身が、これを見てサブセッションを指揮塔にしない。`fork` でも同じにする。既存セッションへの伝達(`send_message`)には付けなくてよい(初回の指示書で判定済みのため)
 - 起動したサブセッションの `local_…` ID を控える。`before_archive` の `{session_id}` と、アーカイブの合図の宛先に使う
