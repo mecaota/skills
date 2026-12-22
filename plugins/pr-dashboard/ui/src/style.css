@@ -27,6 +27,10 @@ p { margin: 0; }
 .filters { display: grid; gap: var(--base-size-16); margin-top: var(--base-size-16); }
 .filter-group { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--base-size-4) var(--base-size-12); }
 .filter-group > .muted { line-height: var(--control-small-size); }
+.group-label { display: inline-flex; align-items: center; gap: var(--base-size-4); align-self: start; height: var(--control-small-size); white-space: nowrap; }
+@media (min-width: 768px) { .group-label > .chosen { display: none; } }
+/* 「すべての…」は選択肢ではなく解除なので、ほかのボタンと線で区切る */
+.choices > .divider { flex: none; align-self: stretch; margin: var(--base-size-4) var(--base-size-2); border-left: var(--borderWidth-thin) solid var(--borderColor-default); }
 .choices { display: flex; flex-wrap: wrap; gap: var(--stack-gap-condensed); }
 .segments { display: flex; margin-top: var(--base-size-16); }
 .segments li { white-space: nowrap; }
@@ -44,6 +48,7 @@ p { margin: 0; }
 /* ---------- 押した状態のボタン(Primer の Button にはない) */
 button.selected, button.selected:hover { background: var(--button-default-bgColor-selected); border-color: var(--control-borderColor-selected); }
 button.notify.selected [data-component="leadingVisual"] { color: var(--fgColor-accent); }
+.choices button.selected [data-component="leadingVisual"] { color: var(--fgColor-accent); }
 /* 開閉のボタンは、開いていても押した見た目にしない */
 button.toggle[aria-expanded="true"]:not(:hover, :active) { background: transparent; }
 

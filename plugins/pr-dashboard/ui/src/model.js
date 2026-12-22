@@ -73,18 +73,18 @@ export const awaitsMe = (p) => Boolean(p.my_review && p.my_review.state === "req
 // 状態は「レビュー」列のバッジ、区分は一覧の小見出しに対応する。
 // 同じ名前のボタンが両方にあっても、範囲は違う。状態は、そのバッジが付いたPRをすべて含める。区分は、1つのPRを1か所にだけ入れる
 // (サーバーの lane() が決める)ので、バッジが付いていても、下書きや30日以上更新がないPRなどは、別の区分に入る。
-// 「CI失敗」と「未解決の指摘」だけは、ほかの列のバッジに対応する。「すべての状態」のほかは、マージ済みのPRを含めない
+// 「CI失敗」と「未解決の指摘」だけは、ほかの列のバッジに対応する。状態は、マージ済みのPRを含めない
+// (マージ済みのPRは、CIと指摘を取得しない)
 const FILTERS = [
-  ["all", "すべての状態", () => true],
   ...badgeFilters(),
   ["ci", "CI失敗", (p) => p.ci.state === "failure"],
   ["unresolved", "未解決の指摘", (p) => p.unresolved > 0],
 ];
 // マージ済みの区分は自分との関係で分けたものなので、1つにまとめる。関係では RELATION_FILTERS で絞り込める
 const LANE_FILTERS = [...laneFilters(TURNS), ["merged", "最近マージされたPR", (p) => Boolean(p.merged_at)]];
-// 選べるのは、両方を合わせて1つだけ
-export const FILTER_GROUPS = [["状態", FILTERS], ["区分", LANE_FILTERS]];
-export const matchOf = (key) => FILTER_GROUPS.flatMap(([, filters]) => filters).find((f) => f[0] === key)[2];
+// [キー, 名前, 絞り込み]。それぞれ複数を選べる。組み合わせ方は filterMatch(view.js)が決める。
+// 各グループの先頭には「すべての(名前)」を置き、押すとそのグループの選択を解除する
+export const FILTER_GROUPS = [["states", "状態", FILTERS], ["lanes", "区分", LANE_FILTERS]];
 
 export function ago(ms) {
   const min = Math.max(0, Math.floor((Date.now() - ms) / 60000));

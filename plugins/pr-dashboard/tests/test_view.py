@@ -15,7 +15,7 @@ NODE = shutil.which("node")
 class View(unittest.TestCase):
     def js(self, expression, storage="throw new Error('使えない')"):
         """view.js を読み込んで式を評価する。storage は localStorage を返す関数の中身。"""
-        names = ("REVIEW_BADGES, badgeFilters, freshAlerts, laneFilters, loadSetting, notifyProblem, notionHref, ownerChoices, "
+        names = ("REVIEW_BADGES, badgeFilters, filterMatch, freshAlerts, laneFilters, loadSetting, notifyProblem, notionHref, ownerChoices, "
                  "reviewBadges, saveSetting, splitScope")
         script = ("import {%s} from %s;\n"
                   "Object.defineProperty(globalThis, 'localStorage', {get() {%s}});\n"
@@ -81,6 +81,26 @@ class View(unittest.TestCase):
             ["lane:approved", "マージできそう"], ["lane:reviewed", "自分が承認済み"], ["lane:stale", "しばらく更新なし"]])
         prs = "[{n: 1, lane: 'approved'}, {n: 2, lane: 'fix', review: 'approved'}, {n: 3, lane: 'merged_author'}]"
         self.assertEqual(self.js("%s.filter(laneFilters(%s)[0][2])" % (prs, turns)), [{"n": 1, "lane": "approved"}])
+
+    def test_filter_match(self):
+        """同じグループの中は、どれかに当てはまればよい。グループの間は、すべてに当てはまる。空のグループは絞り込まない。"""
+        groups = ("[['states', '状態', [['a', 'A', (p) => p.s.includes('a')], ['b', 'B', (p) => p.s.includes('b')]]],"
+                  " ['lanes', '区分', [['x', 'X', (p) => p.lane === 'x'], ['y', 'Y', (p) => p.lane === 'y']]]]")
+        prs = ("[{n: 1, s: ['a'], lane: 'x'}, {n: 2, s: ['b'], lane: 'y'}, {n: 3, s: ['a', 'b'], lane: 'y'},"
+               " {n: 4, s: [], lane: 'x'}]")
+
+        def shown(chosen, skip="undefined"):
+            return self.js("%s.filter(filterMatch(%s, %s, %s)).map((p) => p.n)" % (prs, groups, chosen, skip))
+
+        self.assertEqual(shown("{states: [], lanes: []}"), [1, 2, 3, 4])
+        self.assertEqual(shown("{states: ['a'], lanes: []}"), [1, 3])
+        self.assertEqual(shown("{states: ['a', 'b'], lanes: []}"), [1, 2, 3])
+        self.assertEqual(shown("{states: [], lanes: ['x', 'y']}"), [1, 2, 3, 4])
+        self.assertEqual(shown("{states: ['a', 'b'], lanes: ['y']}"), [2, 3])
+        self.assertEqual(shown("{states: ['a'], lanes: ['x']}"), [1])
+        # ボタンの件数は、そのグループの選択を除いて数える
+        self.assertEqual(shown("{states: ['a'], lanes: ['x']}", "'states'"), [1, 4])
+        self.assertEqual(shown("{states: ['a'], lanes: ['x']}", "'lanes'"), [1, 3])
 
     def test_review_badges(self):
         """「レビュー」列に出るバッジの文言と順序。"""
