@@ -1,8 +1,9 @@
 // 区分や絞り込みの定義と、表示する文言。DOM に触らない
 import {
-  CheckIcon, CircleSlashIcon, CommentIcon, DashIcon, DotFillIcon, EyeIcon, FileDiffIcon, QuestionIcon, XIcon,
+  AlertIcon, CheckIcon, CircleSlashIcon, CommentIcon, DashIcon, DotFillIcon, EyeIcon, FileDiffIcon, PersonAddIcon,
+  QuestionIcon, XIcon,
 } from "@primer/octicons-react";
-import { laneFilters } from "./view.js";
+import { badgeFilters, laneFilters } from "./view.js";
 
 // 次に動く人ごとのまとまり。区分がどれに入るかは、サーバーが決める(pr.turn)
 export const TURNS = [
@@ -38,21 +39,25 @@ export const RELATIONS = {
   reviewer: "レビュー担当",
   assignee: "アサイン",
 };
+// 「レビュー」列のバッジのアイコン。キーと文言は REVIEW_BADGES にある
+export const REVIEW_ICONS = {
+  pending: CommentIcon,
+  my_requested: EyeIcon,
+  my_approved: CheckIcon,
+  my_changes_requested: FileDiffIcon,
+  my_commented: CommentIcon,
+  my_dismissed: CircleSlashIcon,
+  no_reviewer: PersonAddIcon,
+  others_review: DotFillIcon,
+  approval: DotFillIcon,
+  review_required: DotFillIcon,
+  changes_requested: FileDiffIcon,
+  approved: CheckIcon,
+  commented: CommentIcon,
+  none: DashIcon,
+  conflict: AlertIcon,
+};
 // 文言とアイコンだけを持つ。色は、サーバーが自分から見て決める(pr.tones)
-export const REVIEW = {
-  changes_requested: ["変更依頼あり", FileDiffIcon],
-  approved: ["承認済み", CheckIcon],
-  review_required: ["レビュー待ち", DotFillIcon],
-  commented: ["コメントのみ", CommentIcon],
-  none: ["レビューなし", DashIcon],
-};
-export const MY_REVIEW = {
-  requested: ["要レビュー", EyeIcon],
-  approved: ["自分は承認済み", CheckIcon],
-  changes_requested: ["自分が変更依頼", FileDiffIcon],
-  commented: ["自分はコメント済み", CommentIcon],
-  dismissed: ["自分のレビューは取消", CircleSlashIcon],
-};
 export const CI = {
   success: ["成功", CheckIcon],
   failure: ["失敗", XIcon],
@@ -64,20 +69,16 @@ export const RELATION_FILTERS = [
   ["all", "すべて", () => true],
   ...Object.entries(RELATIONS).map(([key, label]) => [key, label, (p) => p.relations.includes(key)]),
 ];
-export const isMine = (p) => p.relations.includes("author");
 export const awaitsMe = (p) => Boolean(p.my_review && p.my_review.state === "requested");
-// 状態の絞り込みは、これからの作業を探すためのものなので、マージ済みのPRを含めない(「すべての状態」と「セッションあり」を除く)。
-// 「submit待ち」と「要レビュー」は区分にあるので、同じ名前のものを状態には置かない。
-// 区分の「要レビュー」には、バッジと違い、submit待ち、30日以上更新がないPR、下書きは入らない(サーバーの lane() が先に別の区分に決める)
+// 状態は「レビュー」列のバッジ、区分は一覧の小見出しに対応する。
+// 同じ名前のボタンが両方にあっても、範囲は違う。状態は、そのバッジが付いたPRをすべて含める。区分は、1つのPRを1か所にだけ入れる
+// (サーバーの lane() が決める)ので、バッジが付いていても、下書きや30日以上更新がないPRなどは、別の区分に入る。
+// 「CI失敗」と「未解決の指摘」だけは、ほかの列のバッジに対応する。「すべての状態」のほかは、マージ済みのPRを含めない
 const FILTERS = [
   ["all", "すべての状態", () => true],
-  ["theirs", "他の人のレビュー待ち", (p) => isMine(p) && p.requested],
-  ["changes", "変更依頼あり", (p) => !p.merged_at && p.review === "changes_requested"],
-  ["approved", "承認済み", (p) => !p.merged_at && p.review === "approved"],
+  ...badgeFilters(),
   ["ci", "CI失敗", (p) => p.ci.state === "failure"],
-  ["conflict", "コンフリクト", (p) => p.conflict],
   ["unresolved", "未解決の指摘", (p) => p.unresolved > 0],
-  ["session", "セッションあり", (p) => p.sessions.length > 0],
 ];
 // マージ済みの区分は自分との関係で分けたものなので、1つにまとめる。関係では RELATION_FILTERS で絞り込める
 const LANE_FILTERS = [...laneFilters(TURNS), ["merged", "最近マージされたPR", (p) => Boolean(p.merged_at)]];

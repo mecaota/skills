@@ -4,11 +4,12 @@ import { flushSync } from "react-dom";
 import { Banner, BranchName, Button, CounterLabel, Heading, Label, Link, Spinner, Text } from "@primer/react";
 import { Blankslate, Table } from "@primer/react/experimental";
 import {
-  AlertIcon, ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CommentDiscussionIcon, CommentIcon, DashIcon, DotFillIcon,
-  FoldIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, PersonAddIcon, SearchIcon, UnfoldIcon,
+  AlertIcon, ArchiveIcon, ChevronDownIcon, ChevronRightIcon, CommentDiscussionIcon, CommentIcon, DashIcon,
+  FoldIcon, GitMergeIcon, GitPullRequestDraftIcon, GitPullRequestIcon, LinkExternalIcon, SearchIcon, UnfoldIcon,
 } from "@primer/octicons-react";
-import { CI, LANE_LIMIT, MY_REVIEW, RELATIONS, RELATION_FILTERS, REVIEW, TURNS, ago, awaitsMe, ciDetail, isMine, matchOf } from "./model.js";
+import { CI, LANE_LIMIT, RELATIONS, RELATION_FILTERS, REVIEW_ICONS, TURNS, ago, awaitsMe, ciDetail, matchOf } from "./model.js";
 import { openSession, toggleLane, toggleTurn } from "./store.js";
+import { REVIEW_BADGES, isDecided, isMine, reviewBadges } from "./view.js";
 
 // ------------------------------------------------------------ バッジ
 
@@ -20,32 +21,24 @@ function Badge({ text, icon: Icon, tone }) {
   return <Label size="large" variant={TONES[tone]} className={`badge ${tone}`}><Icon />{text}</Label>;
 }
 
+const REVIEW_TEXT = Object.fromEntries(REVIEW_BADGES);
+const ReviewBadge = ({ name, tone }) => <Badge text={REVIEW_TEXT[name] || name} icon={REVIEW_ICONS[name] || DashIcon} tone={tone} />;
+
 const SmallLabel = ({ children }) => <Label variant="secondary">{children}</Label>;
 
 // ------------------------------------------------------------ PRの行
 
 function ReviewCell({ pr }) {
   const mine = pr.my_review;
-  let overall = REVIEW[pr.review] || [pr.review, DashIcon];
-  if (isMine(pr) && !["approved", "changes_requested"].includes(pr.review)) {
-    if (!pr.has_reviewer) overall = ["レビュアー未設定", PersonAddIcon];
-    else if (pr.requested) overall = ["他の人のレビュー待ち", DotFillIcon];
-    else if (pr.review === "review_required") overall = ["承認待ち", DotFillIcon];
-  }
-  // 自分のレビューの状況と重なる全体の状態は、省く
-  const same = mine && (pr.review === "none" || (mine.state === "commented" && pr.review === "commented")
-    || (mine.state === "requested" && pr.review === "review_required"));
+  const badges = reviewBadges(pr).map(([name, tone]) => <ReviewBadge key={name} name={name} tone={tone} />);
+  const conflict = pr.conflict && badges.pop();   // コンフリクトは、補足の下に出す
   const notes = [mine && mine.again ? "再依頼" : "", mine && mine.team ? "チーム宛て" : "",
     isMine(pr) && pr.answered ? "再依頼済み" : ""].filter(Boolean);
   return (
     <div className="cell">
-      {/* 依頼されたレビューが下書きにあれば、次にすることは送信 */}
-      {pr.pending && <Badge text="submit待ち" icon={CommentIcon} tone="me" />}
-      {mine && !(pr.pending && mine.state === "requested")
-        && <Badge text={MY_REVIEW[mine.state][0]} icon={MY_REVIEW[mine.state][1]} tone={pr.tones.my_review} />}
-      {!same && <Badge text={overall[0]} icon={overall[1]} tone={pr.tones.review} />}
+      {badges}
       {notes.length > 0 && <Text className="detail">{notes.join("・")}</Text>}
-      {pr.conflict && <Badge text="コンフリクト" icon={AlertIcon} tone={pr.tones.conflict} />}
+      {conflict}
     </div>
   );
 }
@@ -56,9 +49,8 @@ function MergedCell({ pr }) {
   return (
     <div className="cell">
       <Badge text="マージ済み" icon={GitMergeIcon} tone="merged" />
-      {mine && <Badge text={MY_REVIEW[mine.state][0]} icon={MY_REVIEW[mine.state][1]} tone={pr.tones.my_review} />}
-      {["approved", "changes_requested"].includes(pr.review)
-        && <Badge text={REVIEW[pr.review][0]} icon={REVIEW[pr.review][1]} tone={pr.tones.review} />}
+      {mine && <ReviewBadge name={`my_${mine.state}`} tone={pr.tones.my_review} />}
+      {isDecided(pr) && <ReviewBadge name={pr.review} tone={pr.tones.review} />}
     </div>
   );
 }

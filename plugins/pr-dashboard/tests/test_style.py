@@ -30,17 +30,30 @@ class Style(unittest.TestCase):
         self.assertEqual(lanes, pr_dashboard.TURNS)
 
     def test_filter_names(self):
-        """状態と区分に、同じ名前の絞り込みを並べない。"""
+        """同じ行の中に、同じ名前の絞り込みを並べない。状態と区分の間では、同じ名前でもキーを分ける。"""
         source = read("model.js")
         filters = re.search(r"^const FILTERS = \[\n(.*?)^\];", source, re.M | re.S).group(1)
+        badges = re.search(r"^export const REVIEW_BADGES = \[\n(.*?)^\];", read("view.js"), re.M | re.S).group(1)
         turns = re.search(r"^export const TURNS = \[\n(.*?)^\];", source, re.M | re.S).group(1)
-        states = re.findall(r'^  \["\w+", "(.+?)"', filters, re.M)
+        self.assertIn("  ...badgeFilters(),\n", filters)
+        states = re.findall(r'^  \["(\w+)", "(.+?)"', filters + badges, re.M)
         lanes = re.findall(r'^    \["\w+", "(.+?)"', turns.split('  ["merged"')[0], re.M)
         lanes += re.findall(r'\.\.\.laneFilters\(TURNS\), \["merged", "(.+?)", \(p\) => Boolean\(p\.merged_at\)\]', source)
-        self.assertIn("承認済み", states)
         for name in ("マージできそう", "しばらく更新なし", "最近マージされたPR"):
             self.assertIn(name, lanes)
-        self.assertEqual(len(states + lanes), len(set(states + lanes)))
+        keys = [key for key, _ in states]
+        self.assertNotIn("merged", keys)   # 区分のキーは、merged 以外は lane: で始まる
+        for names in (keys, [name for _, name in states], lanes):
+            self.assertEqual(len(names), len(set(names)))
+
+    def test_review_badges(self):
+        """「レビュー」列は reviewBadges の結果だけを出し、どのバッジにもアイコンがある。"""
+        badges = re.search(r"^export const REVIEW_BADGES = \[\n(.*?)^\];", read("view.js"), re.M | re.S).group(1)
+        icons = re.search(r"^export const REVIEW_ICONS = \{\n(.*?)^\};", read("model.js"), re.M | re.S).group(1)
+        self.assertEqual(re.findall(r'^  \["(\w+)"', badges, re.M), re.findall(r"^  (\w+):", icons, re.M))
+        cell = re.search(r"^function ReviewCell\(.*?^}", read("board.jsx"), re.M | re.S).group(0)
+        self.assertIn("reviewBadges(pr).map(", cell)
+        self.assertNotIn("<Badge ", cell)
 
     def test_colors(self):
         css = read("style.css")

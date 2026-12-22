@@ -1,4 +1,4 @@
-// 画面の設定の保存と、一覧に含めるPRの決定。DOM に触らないので、単体でテストできる
+// 画面の設定の保存と、一覧に含めるPRの決定、レビュー列のバッジと絞り込みの判定。DOM に触らないので、単体でテストできる
 
 // localStorage が使えない、または中身が壊れているときは、既定値で動かす
 export function loadSetting(key, valid, fallback) {
@@ -37,8 +37,56 @@ export function ownerChoices(prs, owner, hideDependencies) {
   return ["", ...sorted].map((name) => [name, splitScope(prs, name, hideDependencies).shown.length]);
 }
 
+export const isMine = (pr) => pr.relations.includes("author");
+export const isDecided = (pr) => ["approved", "changes_requested"].includes(pr.review);
+
+// open のPRの「レビュー」列に出るバッジ([キー, 文言])。状態の絞り込みも、この文言と順序で並べる。
+// my_ は自分のレビュー、review_required から none までは全体のレビュー(サーバーの review_state() の値)
+export const REVIEW_BADGES = [
+  ["pending", "submit待ち"],
+  ["my_requested", "要レビュー"],
+  ["my_approved", "自分は承認済み"],
+  ["my_changes_requested", "自分が変更依頼"],
+  ["my_commented", "自分はコメント済み"],
+  ["my_dismissed", "自分のレビューは取消"],
+  ["no_reviewer", "レビュアー未設定"],
+  ["others_review", "他の人のレビュー待ち"],
+  ["approval", "承認待ち"],
+  ["review_required", "レビュー待ち"],
+  ["changes_requested", "変更依頼あり"],
+  ["approved", "承認済み"],
+  ["commented", "コメントのみ"],
+  ["none", "レビューなし"],
+  ["conflict", "コンフリクト"],
+];
+
+// open のPRの「レビュー」列に出すバッジ([キー, 次に動く人])を、出す順に返す。表示と状態の絞り込みの両方に使う
+export function reviewBadges(pr) {
+  const mine = pr.my_review?.state;
+  const badges = [];
+  if (pr.pending) badges.push(["pending", "me"]);
+  // 依頼されたレビューが下書きにあれば、次にすることは送信
+  if (mine && !(pr.pending && mine === "requested")) badges.push([`my_${mine}`, pr.tones.my_review]);
+  let overall = pr.review;
+  if (isMine(pr) && !isDecided(pr)) {
+    if (!pr.has_reviewer) overall = "no_reviewer";
+    else if (pr.requested) overall = "others_review";
+    else if (pr.review === "review_required") overall = "approval";
+  }
+  // 自分のレビューの状況と重なる全体の状態は、省く
+  const same = mine && (pr.review === "none" || (mine === "commented" && pr.review === "commented")
+    || (mine === "requested" && pr.review === "review_required"));
+  if (!same) badges.push([overall, pr.tones.review]);
+  if (pr.conflict) badges.push(["conflict", pr.tones.conflict]);
+  return badges;
+}
+
+// 「レビュー」列のバッジごとの絞り込み([キー, 名前, 判定])。マージ済みのPRは含めない
+export const badgeFilters = () => REVIEW_BADGES.map(([key, text]) => (
+  [key, text, (p) => !p.merged_at && reviewBadges(p).some(([badge]) => badge === key)]));
+
 // open のPRの、区分ごとの絞り込み([キー, 名前, 判定])。turns は model.js の TURNS。
-// 状態の絞り込みにも同じキー(approved)があるので、lane: を付けて分ける
+// 状態の絞り込みにも同じキー(approved など)があるので、lane: を付けて分ける
 export function laneFilters(turns) {
   return turns.filter(([turn]) => turn !== "merged").flatMap(([, , lanes]) => lanes)
     .map(([key, name]) => [`lane:${key}`, name, (p) => p.lane === key]);
