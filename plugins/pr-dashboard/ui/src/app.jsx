@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Banner, BaseStyles, Button, Checkbox, CounterLabel, Heading, SegmentedControl, Select, Spinner, Text, TextInput } from "@primer/react";
-import { BellIcon, BellSlashIcon, CheckIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
+import { BellIcon, BellSlashIcon, SearchIcon, SyncIcon } from "@primer/octicons-react";
 import { Board } from "./board.jsx";
 import { FILTER_GROUPS, RELATION_FILTERS, ago, clock } from "./model.js";
 import {
@@ -121,16 +121,18 @@ function Relations({ state, prs, more }) {
 function showFocused({ target, currentTarget: row }) {
   if (!target.matches(":focus-visible")) return;
   const button = target.getBoundingClientRect();
-  const visible = row.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  // 行の余白(フォーカスの輪郭を描く場所)の内側までを、見えている範囲とみなす
+  const style = getComputedStyle(row);
+  const visible = { left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) };
   if (button.left < visible.left) row.scrollLeft -= visible.left - button.left;
   else if (button.right > visible.right) row.scrollLeft += button.right - visible.right;
 }
 
-// 複数を選べるボタンは、色だけに頼らず、選んだものにチェックを付ける。「すべての…」は選択の解除なので、付けない
-function Choice({ selected, check, count, onClick, children }) {
+// 選んだかどうかは、塗りと枠と件数の色で示す。アイコンを足すと、ボタンの幅が変わり、ほかのボタンが動く(style.css)
+function Choice({ selected, count, onClick, children }) {
   return (
-    <Button size="small" aria-pressed={selected} className={selected ? "selected" : undefined}
-      leadingVisual={check && selected ? CheckIcon : undefined} count={count} onClick={onClick}>{children}</Button>
+    <Button size="small" aria-pressed={selected} className={selected ? "selected" : undefined} count={count} onClick={onClick}>{children}</Button>
   );
 }
 
@@ -139,8 +141,10 @@ function Filters({ state, prs, more }) {
   const related = prs.filter(RELATION_FILTERS.find((f) => f[0] === state.relation)[2]);
   // マージ済みの取得の失敗は、problems に入らない
   const moreOf = (key) => (key === "merged" ? (state.data.merged_problem ? "+" : "") : more);
+  // 件数の欄は、いちばん大きくなりうる件数の幅にそろえる。もう一方の行を選ぶと件数の桁が変わり、ボタンの幅が変わるため
+  const width = { "--count-chars": String(prs.length).length + (more || state.data.merged_problem ? 1 : 0) };
   return (
-    <div className="filters">
+    <div className="filters" style={width}>
       {FILTER_GROUPS.map(([group, label, filters]) => {
         const chosen = state.filters[group];
         const others = related.filter(filterMatch(FILTER_GROUPS, state.filters, group));
@@ -154,7 +158,7 @@ function Filters({ state, prs, more }) {
               <Choice selected={!chosen.length} count={`${others.length}${more}`} onClick={() => clearFilter(group)}>{`すべての${label}`}</Choice>
               <span className="divider" aria-hidden="true" />
               {filters.map(([key, name, match]) => (
-                <Choice key={key} selected={chosen.includes(key)} check count={`${others.filter(match).length}${moreOf(key)}`}
+                <Choice key={key} selected={chosen.includes(key)} count={`${others.filter(match).length}${moreOf(key)}`}
                   onClick={() => toggleFilter(group, key)}>{name}</Choice>
               ))}
             </div>
