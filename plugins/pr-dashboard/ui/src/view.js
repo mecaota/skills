@@ -92,6 +92,11 @@ export function laneFilters(turns) {
     .map(([key, name]) => [`lane:${key}`, name, (p) => p.lane === key]);
 }
 
+// Notion のページなら、開いてよい URL を返す。サーバーでも確かめているが、ほかのサイトを決して開かないようにする
+export function notionHref(url) {
+  return /^https:\/\/(app\.notion\.com|www\.notion\.so)\//.test(url) ? url : undefined;
+}
+
 const RECENT_MS = 60000;   // 読み込み直している間に届いた通知を、拾うための幅
 const OLD_MS = 600000;     // 止まっていた画面が動き出したときに、これより古い通知は出さない
 

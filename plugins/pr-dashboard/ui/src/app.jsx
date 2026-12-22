@@ -39,7 +39,7 @@ function freshnessOf(state) {
   if (!data || !data.fetched_at) return "";
   // 警告の帯はスクロールすると隠れるので、固定部分にも失敗を出す
   const failure = connectionLost || data.error ? "更新できませんでした・"
-    : data.problems.some((p) => p.kind === "failed") ? "一部を更新できませんでした・" : "";
+    : data.notion_problem || data.problems.some((p) => p.kind === "failed") ? "一部を更新できませんでした・" : "";
   return `${failure}最終更新 ${clock(data.fetched_at * 1000)}(${ago(data.fetched_at * 1000)})`;
 }
 

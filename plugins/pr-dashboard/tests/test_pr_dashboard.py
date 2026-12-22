@@ -31,9 +31,9 @@ def node(**over):
 NO_PRS = {"viewer": "me", "nodes": [], "partial": False, "at": 0}
 
 
-def new_cache(fetch, fetch_pending=None, fetch_merged=lambda: NO_PRS):
+def new_cache(fetch, fetch_pending=None, fetch_merged=lambda: NO_PRS, fetch_notion=lambda ids: {}):
     """gh を呼ばない PrCache。"""
-    return d.PrCache(fetch, fetch_pending, fetch_merged)
+    return d.PrCache(fetch, fetch_pending, fetch_merged, fetch_notion)
 
 
 def days_ago(days):
@@ -584,6 +584,101 @@ class Merged(unittest.TestCase):
             "q=is:pr is:merged merged:>=2025-12-25T00:00:00Z sort:updated-desc " + d.MERGED_TERMS], mock.ANY)
 
 
+PAGE_ID = "0123456789abcdef0123456789abcdef"
+
+
+def linkback(title="設計メモ", url="https://app.notion.com/p/memo-%s?pvs=8&n=github_linkback" % PAGE_ID,
+             login="notion-workspace", kind="Bot"):
+    return {"author": {"__typename": kind, "login": login}, "body": '<a href="%s">%s</a>' % (url, title)}
+
+
+def comments(*nodes, more=None, number=1):
+    return {"id": "PR_%d" % number, "url": "u%d" % number, "comments": {
+        "pageInfo": {"hasNextPage": bool(more), "endCursor": more}, "nodes": list(nodes)}}
+
+
+class Notion(unittest.TestCase):
+    def test_page(self):
+        for url in ("https://app.notion.com/p/memo-" + PAGE_ID, "https://www.notion.so/" + PAGE_ID,
+                    "https://app.notion.com/p/%E8%A8%AD-" + PAGE_ID):
+            for query in ("", "?pvs=8&n=github_linkback", "?pvs=8&amp;n=github_linkback"):
+                self.assertEqual(d.notion_page(linkback(url=url + query)), (PAGE_ID, {"title": "設計メモ", "url": url}))
+        # タグに見える文字列も、画面では文字のまま出す
+        self.assertEqual(d.notion_page(linkback("a &amp; <b>&lt;i&gt;</b>"))[1]["title"], "a & <b><i></b>")
+        self.assertEqual(d.notion_page(linkback(" "))[1]["title"], "無題")
+        self.assertIsNotNone(d.notion_page(dict(linkback(), lastEditedAt="2026-01-01T00:00:00Z", editor=linkback()["author"])))
+
+    def test_not_a_page(self):
+        for bad in (linkback(login="alice", kind="User"), linkback(kind="User"), linkback(login="other-app"),
+                    {"author": None, "body": linkback()["body"]}, dict(linkback(), body=None),
+                    dict(linkback(), body="見てください " + linkback()["body"]),
+                    dict(linkback(), body=linkback()["body"] * 2),
+                    dict(linkback(), lastEditedAt="2026-01-01T00:00:00Z", editor={"__typename": "User", "login": "notion-workspace"}),
+                    dict(linkback(), lastEditedAt="2026-01-01T00:00:00Z", editor=None)):   # 書き換えた人が退会した
+            self.assertIsNone(d.notion_page(bad), bad)
+        for url in ("http://app.notion.com/", "https://evil.example/", "https://app.notion.com.evil.example/",
+                    "https://app.notion.com@evil.example/", "https://evil@app.notion.com/", "https://app.notion.com:1/",
+                    "javascript:alert(1)//app.notion.com/", "//app.notion.com/", "https://[app.notion.com/",
+                    "https://app.notion.com/p/a b", "https://app.notion.com/p/\\"):
+            self.assertIsNone(d.notion_page(linkback(url=url + PAGE_ID)), url)
+        self.assertIsNone(d.notion_page(linkback(url="https://app.notion.com/p/memo")))
+
+    def test_fetch(self):
+        other = "https://app.notion.com/p/" + "f" * 32
+        query = mock.Mock(side_effect=lambda ids, cursor: {
+            None: [comments(linkback("古い題名"), linkback("別のページ", other), {"author": None, "body": "x"}, more="c1"),
+                   comments(number=2), None],
+            "c1": [comments(linkback("新しい題名"))]}[cursor])
+        self.assertEqual(d.fetch_notion(["PR_1", "PR_2", "PR_3"], query), {
+            "u1": [{"id": PAGE_ID, "title": "新しい題名", "url": "https://app.notion.com/p/memo-" + PAGE_ID},
+                   {"id": "f" * 32, "title": "別のページ", "url": other}],
+            "u2": []})   # 3 は読めなかった
+        self.assertEqual(query.mock_calls, [mock.call(["PR_1", "PR_2", "PR_3"], None), mock.call(["PR_1"], "c1")])
+
+    def test_limits(self):
+        query = mock.Mock(return_value=[])
+        d.fetch_notion([str(i) for i in range(d.NOTION_SIZE + 1)], query)
+        self.assertEqual(sorted(len(c.args[0]) for c in query.mock_calls), [1, d.NOTION_SIZE])
+        d.fetch_notion([], query)
+        self.assertEqual(query.call_count, 2)
+        query = mock.Mock(return_value=[comments(linkback(), more="c")])   # 終わりのないコメント
+        self.assertEqual(len(d.fetch_notion(["PR_1"], query)["u1"]), 1)
+        self.assertEqual(query.call_count, d.NOTION_PAGES)
+
+    def test_split(self):
+        """読めない PR が1つあっても、ほかの PR は読む。"""
+        def query(ids, cursor):
+            calls.append(ids)
+            if 3 in ids:
+                raise d.GhError(kind)
+            return [comments(number=i) for i in ids]
+        for kind, want in (("other", {"u1", "u2", "u4", "u5"}), ("rate_limit", set()), ("offline", set())):
+            calls = []
+            self.assertEqual(set(d.fetch_notion([1, 2, 3, 4, 5], query)), want)
+            self.assertEqual(len(calls) > 1, kind == "other")   # 分けても読めないなら、繰り返さない
+
+    def test_deadline(self):
+        query = mock.Mock(return_value=[comments(more="c")])
+        with mock.patch.object(d.time, "monotonic", side_effect=[0, 1, d.CHECKS_TIMEOUT_SEC + 1]):
+            self.assertEqual(d.fetch_notion(["PR_1"], query), {})
+        self.assertEqual(query.call_count, 1)
+
+    def test_unreadable(self):
+        # 途中のページを読めなければ、欠けた結果を返さない
+        query = mock.Mock(side_effect=[[comments(linkback(), more="c"), comments(number=2)], d.GhError("offline")])
+        self.assertEqual(d.fetch_notion(["PR_1", "PR_2"], query), {"u2": []})
+        self.assertEqual(d.fetch_notion(["PR_1"], mock.Mock(side_effect=d.GhError("offline"))), {})
+
+    def test_gh_command(self):
+        with mock.patch.object(d, "gh_graphql", side_effect=lambda q, f, pick, t: (pick({"nodes": [None]}), False)) as gh:
+            self.assertEqual(d.run_gh_notion(["a", "b"], "c"), [None])
+        gh.assert_called_once_with(d.NOTION_QUERY, ["ids[]=a", "ids[]=b", "endCursor=c"], mock.ANY, d.CHECKS_TIMEOUT_SEC)
+        with mock.patch.object(d, "gh_graphql", return_value=([comments()], True)), self.assertRaises(d.GhError):
+            d.run_gh_notion(["a"], None)   # 欠けがあるかもしれない
+        for query in (d.PR_FIELDS, d.MERGED_QUERY):   # コメントを読む対象の ID
+            self.assertRegex(query, r"\bid number\b")
+
+
 class Tones(unittest.TestCase):
     BROKEN = {"reviewDecision": "CHANGES_REQUESTED", "mergeable": "CONFLICTING",
               "statusCheckRollup": rollup("FAILURE"), "reviewThreads": THREAD}
@@ -1022,6 +1117,69 @@ class Cache(unittest.TestCase):
         self.assertEqual({p["lane"] for p in cache.snapshot()["prs"]}, {"unassigned", "pending"})
         gate.set()
         self.settle(cache)
+
+    def test_notion(self):
+        page = {"id": PAGE_ID, "title": "設計メモ", "url": "https://app.notion.com/p/" + PAGE_ID}
+        first, merged = node(id="PR_1"), node(id="PR_2", number=2, url="u2", mergedAt=days_ago(1))
+        results = [{first["url"]: [page], "u2": []}, {"u2": [page]}, d.GhError("offline"),
+                   {first["url"]: [], "u2": [page]}]
+        started, gate = threading.Event(), threading.Event()
+        self.addCleanup(gate.set)
+
+        orders = []
+
+        def fetch_notion(ids):
+            orders.append(ids)
+            started.set()
+            gate.wait(10)
+            result = results.pop(0)
+            if isinstance(result, Exception):
+                raise result
+            return result
+        cache = new_cache(mock.Mock(return_value=(self.full(author=self.group(first)), {})),
+                          fetch_merged=lambda: self.group(merged), fetch_notion=fetch_notion)
+        cache.snapshot()
+        self.assertTrue(started.wait(5))
+        snap = cache.snapshot()   # Notion を待たずに一覧を出す
+        self.assertEqual(([p["notion"] for p in snap["prs"]], snap["scanned"], snap["notion_problem"]),
+                         ([[], []], True, False))
+        gate.set()
+        for want, problem in (([[page], []], False), ([[page], [page]], True),   # 読めなければ、前回の結果を残す
+                              ([[page], [page]], True), ([[], [page]], False)):
+            snap = self.settle(cache, force=snap["fetched_at"] and not snap["scanning"])
+            self.assertEqual(([p["notion"] for p in snap["prs"]], snap["notion_problem"]), (want, problem))
+            self.assertEqual((snap["problems"], snap["error"]), ([], None))
+        self.assertEqual(results, [])
+        self.assertEqual({tuple(sorted(ids)) for ids in orders}, {("PR_1", "PR_2")})
+
+    def test_notion_order(self):
+        """読めない PR と一緒に読む PR を、毎回変える。"""
+        nodes = [node(id="PR_%d" % i, number=i, url="u%d" % i) for i in range(50)]
+        fetch_notion = mock.Mock(return_value={})
+        cache = new_cache(mock.Mock(return_value=(self.full(author=self.group(*nodes)), {})), fetch_notion=fetch_notion)
+        self.settle(cache)
+        self.settle(cache, force=True)
+        first, second = (c.args[0] for c in fetch_notion.mock_calls)
+        self.assertEqual(sorted(first), sorted(second))
+        self.assertNotEqual(first, second)
+
+    def test_notion_unexpected(self):
+        """想定外の応答でも、次に探すのを止めない。"""
+        fetch = mock.Mock(return_value=(self.full(author=self.group(node(id="PR_1"))), {}))
+        fetch_notion = mock.Mock(side_effect=[None, KeyError("x"), {node()["url"]: []}])
+        cache = new_cache(fetch, fetch_notion=fetch_notion)
+        for problem in (True, True, False):
+            snap = self.settle(cache, force=True)
+            self.assertEqual((len(snap["prs"]), snap["notion_problem"], snap["error"]), (1, problem, None))
+
+    def test_notion_problem_without_pages(self):
+        """Notion を使っていない人には、一部を読めなかっただけでは知らせない。"""
+        nodes = [node(id="PR_%d" % i, number=i, url="u%d" % i) for i in (1, 2)]
+        fetch = mock.Mock(return_value=(self.full(author=self.group(*nodes)), {}))
+        for pages, problem in (({"u1": [], "u2": []}, False), ({"u1": []}, False), ({}, True)):
+            snap = self.settle(new_cache(fetch, fetch_notion=lambda ids: pages))
+            self.assertEqual(snap["notion_problem"], problem)
+        self.assertFalse(self.settle(new_cache(mock.Mock(return_value=(self.full(), {}))))["notion_problem"])   # PR がない
 
     def test_account_switch_drops_merged(self):
         merged = dict(self.group(node(mergedAt=days_ago(1))), viewer="you")

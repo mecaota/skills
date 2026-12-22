@@ -9,7 +9,7 @@
 | japanese-review | 日本語で書いた文書を、Antigravity(gemini MCP)→ gemini-api → セルフレビューの順で校正する |
 | orchestrator | メインセッションを自分では作業しない指揮塔(管理職)にして、サブセッションとサブエージェントに下請けに出す。どこまで任せるかをオプションで指定できる。自動起動(既定はオフ。`/orchestrator:autostart` で切り替え)にも対応する |
 | code-review-pr | 公式プラグイン code-review(`code-review:code-review`)の結果を、インラインコメント付きの GitHub レビューとして PR に置く。既定は下書き(Pending)で、オプションを指定すれば、確認のうえ送信もできる |
-| pr-dashboard | 自分が作成した PR、レビュー担当の PR、アサインされた PR(いずれも open と、マージから7日以内のもの)を一覧するローカルダッシュボード。レビュー状態・CI・コメント数と、対応する Claude セッションへのリンクを表示する |
+| pr-dashboard | 自分が作成した PR、レビュー担当の PR、アサインされた PR(いずれも open と、マージから7日以内のもの)を一覧するローカルダッシュボード。レビュー状態・CI・コメント数と、対応する Claude セッションと Notion のページへのリンクを表示する |
 | vrchat (kisekae) | BOOTH Library Manager に追加された衣装を Unity にインポートし、アバターに配置して Modular Avatar の Setup Outfit で着せる。色違いは全色並べ、色ごとのスクショからユーザーに選ばせる |
 
 ## インストール
